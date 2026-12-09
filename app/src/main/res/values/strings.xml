@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">File Commander</string>
+    <string name="permission_gate_title">Full file access needed</string>
+    <string name="permission_gate_body">File Commander browses the whole file system (internal storage, USB OTG drives, archives). Android requires the \"All files access\" permission for that.\n\nYou can also continue in limited mode, which uses the photo/video/music collections and folders you pick manually.</string>
+</resources>
