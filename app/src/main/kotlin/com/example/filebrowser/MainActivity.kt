@@ -44,6 +44,17 @@ private fun AppContent(appViewModel: AppViewModel) {
     val permissions by appViewModel.permissions.collectAsState()
     val context = LocalContext.current
 
+    // Seed the gate from the actual OS permission state so an already-granted
+    // MANAGE_EXTERNAL_STORAGE is not re-prompted on every launch.
+    LaunchedEffect(Unit) {
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
+        if (granted) appViewModel.setPermissions(true)
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
