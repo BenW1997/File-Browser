@@ -26,6 +26,10 @@
     <string name="theme_dark">Switch to dark theme</string>
     <string name="theme_light">Switch to light theme</string>
 
+    <!-- Pane mode toggle -->
+    <string name="pane_collapse_single">Collapse to single pane</string>
+    <string name="pane_show_dual">Show two panes</string>
+
     <!-- Sort menu -->
     <string name="ascending">Ascending</string>
     <string name="descending">Descending</string>

@@ -3,7 +3,7 @@
 - **Date:** 2026-12-10
 - **Method:** source-based design audit (no device/emulator on the review host); review-only — no code was modified
 - **Scope:** `MainActivity.kt`, `ui/components/NavComponents.kt`, `ui/components/InspectorView.kt`, `ui/AppViewModel.kt`, `ui/theme/ThemeFileBrowser.kt`, plus `data/ops/FileOps.kt`, `data/storage/*`, `domain/model/Models.kt` as cited
-- **Status:** Critical findings (F1–F9, E1, N1, N2, FB1) addressed in the 2026-12-11 fix pass — see `docs/superpowers/plans/2026-12-11-critical-ux-fixes.md`; Important/Minor findings remain open. The review itself was read-only.
+- **Status:** Critical findings (F1–F9, E1, N1, N2, FB1) addressed in the 2026-12-11 fix pass — see `docs/superpowers/plans/2026-12-11-critical-ux-fixes.md`. Important/Minor findings worked across phases 1–7 (`69f960b`), theme toggle + localization (`eb4baf2`), and the 2026-12-12 adaptive pass — see `docs/superpowers/plans/2026-12-12-adaptive-nav-and-pane-mode.md`: E2/A3 (bottom NavigationBar at compact widths) and A2 (persisted pane-mode toggle) closed; AC3 confirmed already adaptive. The review itself was read-only.
 - **Severity key:** Critical / Important / Minor. Finding IDs (F#, E#, A#, AC#, N#, FB#, V#) are stable references for follow-up work (e.g. "fix F2").
 
 Review-only; no code was modified. All findings below are grounded in the cited source.
@@ -72,6 +72,7 @@ Review-only; no code was modified. All findings below are grounded in the cited 
 
 ### Important
 **E2. Cover-screen layout is rail-dominated.** On a Z-Fold cover display (~340–380dp wide), the always-present 80dp NavigationRail (`NavComponents.kt:42-65`) consumes ~22–25% of width, leaving a ~260–300dp pane that then has to host the overflowing toolbar above. M3 guidance prefers a bottom `NavigationBar` (or no rail) at phone widths; here the rail is pure tax on the smallest screen.
+**Addressed (2026-12-12):** below the 600dp breakpoint the rail is replaced by a bottom `NavigationBar` (`AppNavigationBar`, `NavComponents.kt:82-111`); the rail renders only at ≥600dp, and overlays (progress/snackbar/inspector) render above the bar so they don't collide with it.
 
 **E3. No visual indication of the active pane.** The whole pane `Column` is `clickable { setActivePane(paneId) }` (`NavComponents.kt:80`) — the *only* way to choose which pane rail-navigation and delete will target — yet nothing is drawn differently (no border, tint, or elevation). In dual-pane mode users cannot tell which pane is "focused", and rail taps silently go to it (`handleNavLocation(activePane, …)`, `MainActivity.kt:107`, default A).
 
@@ -95,8 +96,10 @@ Review-only; no code was modified. All findings below are grounded in the cited 
 **A1. Inspector is a fixed 320dp overlay that swallows content.** `InspectorView` is a 320dp-wide, full-height `Card` aligned `CenterEnd` (`MainActivity.kt:124-130`, `InspectorView.kt:23-31`) with **no scrim and no tap-outside dismiss** (only its Close button). On the cover screen it covers ~85–90% of the visible pane; on the inner screen it covers pane B entirely. It never reflows the layout — it just occludes it. On a 320dp-wide cover pane, opening details effectively blocks browsing.
 
 **A2. Dual-pane default on the inner screen is redundant and unconfigurable.** Both panes start at the identical `internalRoot` (`AppViewModel.kt:33-35`), so the unfolded state opens showing the same folder twice. There's no setting to collapse to single pane, no way to choose a primary pane, and no persisted pane layouts. Crossing the 600dp breakpoint mid-session keeps state (good — see below) but silently changes what Copy/Move do (F8) with no explanation.
+**Addressed (2026-12-12):** a top-bar pane-mode toggle (`ViewColumn`, shown at ≥600dp) collapses/expands the dual pane, persisted via SharedPreferences (`force_single_pane`) so it survives process death and fold/unfold. Choosing a primary pane and persisting per-pane layouts remain open.
 
 **A3. Rail on the cover screen** — see E2. The 600dp breakpoint itself is reasonable (matches M3 window-size classes), and `BoxWithConstraints` (`MainActivity.kt:101-102`) is a fine mechanism; but the *content* of each state has the problems above.
+**Addressed (2026-12-12):** cover-screen content now uses a bottom `NavigationBar` (see E2); the breakpoint mechanism is unchanged.
 
 ### Positive / Minor
 - **Continuity is actually well-handled:** the manifest declares `configChanges="orientation|screenSize|screenLayout|…"` and the ViewModel survives fold/unfold, so pane stacks, selections, and open sheets persist across the physical fold — no state loss, no recreation flicker. This is the app's best adaptive decision.
@@ -113,7 +116,7 @@ Review-only; no code was modified. All findings below are grounded in the cited 
 
 **AC2. No back handling hurts orientation** (see F10) — users relying on the back gesture to "go up" instead exit the app.
 
-**AC3. Fixed-width containers clip under dynamic type.** 48dp line-number gutter (`NavComponents.kt:299`), 100dp inspector label column (`InspectorView.kt:110`), 320dp inspector (`:26`), 36dp row icons — none adapt to large font scales; the already-tiny `labelSmall` path text degrades further.
+**AC3. Fixed-width containers clip under dynamic type.** **Addressed — verified 2026-12-12 (original finding stale):** the line-number gutter is now `widthIn(min = 48.dp)` (`NavComponents.kt:564`), the inspector label column `widthIn(min = 100.dp)` (`InspectorView.kt:159`), and the inspector card `fillMaxWidth(0.92f).widthIn(max = 320.dp)` (`InspectorView.kt:34-35`) — each grows with dynamic type instead of clipping; a grep for fixed `.width(<n>dp)` across `ui/` found only spacing spacers (12dp/8dp), not text containers.
 
 **AC4. Misleading rail labels are an a11y issue too** — TalkBack announces "Bookmark"/"Recent"/"Archives" for actions that actually open Downloads/DCIM/root (F6).
 

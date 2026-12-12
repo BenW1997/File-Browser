@@ -27,10 +27,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -139,6 +141,7 @@ private fun MainContent(appViewModel: AppViewModel) {
     val message by appViewModel.message.collectAsState()
     val canHandleBack by appViewModel.canHandleBack.collectAsState()
     val theme by appViewModel.theme.collectAsState()
+    val forceSinglePane by appViewModel.forceSinglePane.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(message) {
@@ -287,102 +290,124 @@ private fun MainContent(appViewModel: AppViewModel) {
                         contentDescription = if (theme) stringResource(R.string.theme_dark) else stringResource(R.string.theme_light)
                     )
                 }
+                if (LocalConfiguration.current.screenWidthDp >= 600) {
+                    IconButton(onClick = { appViewModel.togglePaneMode() }) {
+                        Icon(
+                            Icons.Default.ViewColumn,
+                            contentDescription = stringResource(
+                                if (forceSinglePane) R.string.pane_show_dual else R.string.pane_collapse_single
+                            )
+                        )
+                    }
+                }
             }
         )
         BoxWithConstraints(modifier = Modifier.fillMaxSize().weight(1f)) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val isDualPane = maxWidth >= 600.dp
-                Row(modifier = Modifier.fillMaxSize()) {
-                    AppNavigationRail(
+            val isCompact = maxWidth < 600.dp
+            val showDualPane = maxWidth >= 600.dp && !forceSinglePane
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (!isCompact) {
+                            AppNavigationRail(
+                                navItems = navItems,
+                                activeNav = activeNav,
+                                onNavigate = { loc -> appViewModel.handleNavLocation(activePane, loc) }
+                            )
+                        }
+                        if (showDualPane) {
+                            PaneView(PaneId.A, appViewModel, showDualPane, onOpenExternal, onAddFolder, onRetry = { appViewModel.retryPane(PaneId.A) }, modifier = Modifier.weight(1f))
+                            Spacer(
+                                Modifier
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(MaterialTheme.colorScheme.outlineVariant)
+                            )
+                            PaneView(PaneId.B, appViewModel, showDualPane, onOpenExternal, onAddFolder, onRetry = { appViewModel.retryPane(PaneId.B) }, modifier = Modifier.weight(1f))
+                        } else {
+                            PaneView(activePane, appViewModel, showDualPane, onOpenExternal, onAddFolder, onRetry = { appViewModel.retryPane(activePane) }, modifier = Modifier.weight(1f))
+                        }
+                    }
+
+                    if (inspector !is InspectorState.Idle) {
+                        if (isCompact) {
+                            InspectorSheet(state = inspector, onDismiss = { appViewModel.dismissInspector() })
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.scrim)
+                                    .clickable { appViewModel.dismissInspector() }
+                            )
+                            InspectorView(
+                                state = inspector,
+                                onDismiss = { appViewModel.dismissInspector() },
+                                modifier = Modifier.align(Alignment.CenterEnd)
+                            )
+                        }
+                    }
+
+                    if (viewer !is ViewerState.Idle) {
+                        ViewerOverlay(viewer, appViewModel, Modifier.align(Alignment.Center))
+                    }
+
+                    analyzer?.let { state ->
+                        AnalyzerSheet(state, onDismiss = { appViewModel.dismissAnalyzer() }, onRetry = { appViewModel.runAnalyzer(activePane, state.dirUri) })
+                    }
+
+                    opProgress?.let { progress ->
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = MaterialTheme.shapes.medium
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        progress.status,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (progress.bytesTotal > 0L) {
+                                        Text(
+                                            "(${progress.bytesDone}/${progress.bytesTotal})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { appViewModel.dismissOpProgress() }) {
+                                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.dismiss))
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                if (progress.progress >= 0f) {
+                                    LinearProgressIndicator(
+                                        progress = { progress.progress.coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
+                    }
+
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
+                if (isCompact) {
+                    AppNavigationBar(
                         navItems = navItems,
                         activeNav = activeNav,
                         onNavigate = { loc -> appViewModel.handleNavLocation(activePane, loc) }
                     )
-                    if (isDualPane) {
-                        PaneView(PaneId.A, appViewModel, isDualPane, onOpenExternal, onAddFolder, onRetry = { appViewModel.retryPane(PaneId.A) }, modifier = Modifier.weight(1f))
-                        Spacer(
-                            Modifier
-                                .width(1.dp)
-                                .fillMaxHeight()
-                                .background(MaterialTheme.colorScheme.outlineVariant)
-                        )
-                        PaneView(PaneId.B, appViewModel, isDualPane, onOpenExternal, onAddFolder, onRetry = { appViewModel.retryPane(PaneId.B) }, modifier = Modifier.weight(1f))
-                    } else {
-                        PaneView(activePane, appViewModel, isDualPane, onOpenExternal, onAddFolder, onRetry = { appViewModel.retryPane(activePane) }, modifier = Modifier.weight(1f))
-                    }
                 }
             }
-
-            if (inspector !is InspectorState.Idle) {
-                if (maxWidth < 600.dp) {
-                    InspectorSheet(state = inspector, onDismiss = { appViewModel.dismissInspector() })
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.scrim)
-                            .clickable { appViewModel.dismissInspector() }
-                    )
-                    InspectorView(
-                        state = inspector,
-                        onDismiss = { appViewModel.dismissInspector() },
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    )
-                }
-            }
-
-            if (viewer !is ViewerState.Idle) {
-                ViewerOverlay(viewer, appViewModel, Modifier.align(Alignment.Center))
-            }
-
-            analyzer?.let { state ->
-                AnalyzerSheet(state, onDismiss = { appViewModel.dismissAnalyzer() }, onRetry = { appViewModel.runAnalyzer(activePane, state.dirUri) })
-            }
-
-            opProgress?.let { progress ->
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = MaterialTheme.shapes.medium
-                ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                progress.status,
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (progress.bytesTotal > 0L) {
-                                Text(
-                                    "(${progress.bytesDone}/${progress.bytesTotal})",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(onClick = { appViewModel.dismissOpProgress() }) {
-                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.dismiss))
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        if (progress.progress >= 0f) {
-                            LinearProgressIndicator(
-                                progress = { progress.progress.coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                }
-            }
-
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
         }
     }
 

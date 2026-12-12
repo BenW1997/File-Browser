@@ -126,6 +126,9 @@ class AppViewModel(
     private val _theme = MutableStateFlow(false)
     val theme: StateFlow<Boolean> = _theme.asStateFlow()
 
+    private val _forceSinglePane = MutableStateFlow(prefs.getBoolean("force_single_pane", false))
+    val forceSinglePane: StateFlow<Boolean> = _forceSinglePane.asStateFlow()
+
     private val _permissions = MutableStateFlow(false)
     val permissions: StateFlow<Boolean> = _permissions.asStateFlow()
 
@@ -554,6 +557,11 @@ class AppViewModel(
     fun toggleTheme() {
         _theme.value = !_theme.value
         savedStateHandle["theme"] = _theme.value
+    }
+
+    fun togglePaneMode() {
+        _forceSinglePane.value = !_forceSinglePane.value
+        prefs.edit().putBoolean("force_single_pane", _forceSinglePane.value).apply()
     }
     fun setPermissions(granted: Boolean) { _permissions.value = granted }
 
