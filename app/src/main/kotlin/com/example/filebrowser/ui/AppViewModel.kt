@@ -167,6 +167,10 @@ class AppViewModel(
     init {
         restoreState()
         observeTrash()
+        // Load the initial panes so the app does not render "folder is empty" on first open.
+        viewModelScope.launch(Dispatchers.IO) {
+            _panes.value.forEach { (pane, state) -> state.currentUri?.let { fetchEntries(pane, it) } }
+        }
     }
 
     private fun restoreState() {
@@ -563,7 +567,22 @@ class AppViewModel(
         _forceSinglePane.value = !_forceSinglePane.value
         prefs.edit().putBoolean("force_single_pane", _forceSinglePane.value).apply()
     }
-    fun setPermissions(granted: Boolean) { _permissions.value = granted }
+    fun setPermissions(granted: Boolean) {
+        val wasGranted = _permissions.value
+        _permissions.value = granted
+        // Storage access just became available: load any panes that were never
+        // fetched (first launch with access already granted, or after granting in Settings).
+        if (granted && !wasGranted) {
+            viewModelScope.launch(Dispatchers.IO) {
+                _panes.value.forEach { (pane, state) ->
+                    val uri = state.currentUri
+                    if (uri != null && state.entries.isEmpty() && !state.isLoading && state.error == null) {
+                        fetchEntries(pane, uri)
+                    }
+                }
+            }
+        }
+    }
 
     private fun updatePane(pane: PaneId, transform: (PaneUiState) -> PaneUiState) {
         _panes.value = _panes.value.toMutableMap().apply {
