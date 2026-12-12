@@ -17,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Forward
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -41,7 +40,6 @@ import com.example.filebrowser.data.storage.FileEntry
 import com.example.filebrowser.data.storage.formatBytes
 import com.example.filebrowser.data.storage.isPreviewableImage
 import com.example.filebrowser.data.storage.isProbablyText
-import com.example.filebrowser.data.storage.EntryKind
 import com.example.filebrowser.data.storage.formatDateTime
 import com.example.filebrowser.data.storage.kind
 import com.example.filebrowser.domain.model.*
@@ -318,17 +316,8 @@ private fun EntryRow(
             .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            when (entry.kind()) {
-                EntryKind.FOLDER -> Icons.Default.Folder
-                EntryKind.ZIP -> Icons.Default.Archive
-                EntryKind.IMAGE -> Icons.Default.Image
-                EntryKind.VIDEO -> Icons.Default.Movie
-                EntryKind.AUDIO -> Icons.Default.AudioFile
-                EntryKind.TEXT -> Icons.Default.Description
-                EntryKind.OTHER -> Icons.AutoMirrored.Filled.InsertDriveFile
-            },
-            contentDescription = null,
+        EntryThumbnail(
+            entry = entry,
             tint = if (entry.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(36.dp)
         )
