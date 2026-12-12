@@ -10,9 +10,7 @@ sealed interface NavLocation {
     val uri: String
 
     data class Storage(override val name: String, override val uri: String) : NavLocation
-    data class Bookmark(override val name: String, override val uri: String) : NavLocation
-    data class Recent(override val name: String, override val uri: String) : NavLocation
-    data class Archive(override val name: String, override val uri: String) : NavLocation
+    data class Folder(override val name: String, override val uri: String) : NavLocation
     data class Analyzer(override val name: String, override val uri: String) : NavLocation
 }
 
@@ -76,7 +74,10 @@ sealed interface InspectorState {
     data class Loaded(
         val entry: FileEntry,
         val details: FileDetails,
-        val hashes: Map<String, String>
+        val hashes: Map<String, String>,
+        val hashesComputing: Boolean,
+        val folderItemCount: Int? = null,
+        val folderSizeBytes: Long? = null
     ) : InspectorState
     data class Error(val message: String) : InspectorState
 }
@@ -86,6 +87,8 @@ sealed interface ViewerState {
     data class Image(val uri: String, val zoom: Float) : ViewerState
     data class Text(val uri: String, val isMonospace: Boolean, val wrap: Boolean) : ViewerState
 }
+
+data class TextPreview(val text: String, val truncated: Boolean)
 
 data class AnalyzerUiState(
     val dirUri: String,

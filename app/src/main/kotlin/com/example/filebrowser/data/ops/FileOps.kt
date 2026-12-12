@@ -42,23 +42,50 @@ class FileOps(
     ): Flow<OpProgress> = flow {
         val total = entries.size.toLong().coerceAtLeast(1L)
         val verb = if (move) "Moving" else "Copying"
+        val destProvider = getProvider(destParentUri) ?: throw IOException("No provider for $destParentUri")
         entries.forEachIndexed { index, entry ->
             val provider = getProvider(entry.uri) ?: throw IOException("No provider for ${entry.uri}")
-            val destProvider = getProvider(destParentUri) ?: throw IOException("No provider for $destParentUri")
             emit(OpProgress("$verb ${entry.name}", index.toFloat() / total, index.toLong(), total))
             try {
-                provider.openInput(entry.uri).use { input ->
-                    destProvider.openOutput(join(destParentUri, entry.name)).use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                if (move) provider.delete(entry.uri)
+                copyTree(provider, entry, destParentUri, move, destProvider)
             } catch (e: Exception) {
                 throw IOException("Failed to ${if (move) "move" else "copy"} ${entry.name}: ${e.message}", e)
             }
         }
         emit(OpProgress("Done", 1f, total, total))
     }.flowOn(Dispatchers.IO)
+
+    private suspend fun copyTree(
+        provider: StorageProvider,
+        entry: FileEntry,
+        destParentUri: String,
+        move: Boolean,
+        destProvider: StorageProvider
+    ) {
+        if (entry.isDirectory) {
+            val created = destProvider.createDirectory(destParentUri, entry.name)
+            val destSub = created.getOrNull()
+                ?: throw IOException("Could not create folder ${entry.name}: ${created.errorMessage}")
+            provider.list(entry.uri).forEach { child ->
+                copyTree(getProvider(child.uri) ?: provider, child, destSub, move, destProvider)
+            }
+            if (move) deleteTree(provider, entry.uri)
+        } else {
+            provider.openInput(entry.uri).use { input ->
+                destProvider.openOutput(join(destParentUri, entry.name)).use { output ->
+                    input.copyTo(output)
+                }
+            }
+            if (move) provider.delete(entry.uri)
+        }
+    }
+
+    private suspend fun deleteTree(provider: StorageProvider, uri: String) {
+        if (provider.isDirectory(uri)) {
+            provider.list(uri).forEach { child -> deleteTree(provider, child.uri) }
+        }
+        provider.delete(uri)
+    }
 
     suspend fun batchRename(plans: List<RenamePlan>): StorageResult<Unit> {
         return try {
@@ -74,24 +101,57 @@ class FileOps(
     }
 
     suspend fun zip(entries: List<FileEntry>, destParentUri: String): Flow<OpProgress> = flow {
-        val total = entries.size.toLong().coerceAtLeast(1L)
-        val archiveName = "Archive_${System.currentTimeMillis()}.zip"
         val destProvider = getProvider(destParentUri) ?: throw IOException("No provider for $destParentUri")
+        val timestamp = System.currentTimeMillis()
+        var archiveName = "Archive_${timestamp}.zip"
+        var suffix = 1
+        while (destProvider.exists(join(destParentUri, archiveName))) {
+            archiveName = "Archive_${timestamp}_$suffix.zip"
+            suffix++
+        }
+        val items = mutableListOf<ZipItem>()
+        entries.forEach { entry ->
+            val src = getProvider(entry.uri) ?: throw IOException("No provider for ${entry.uri}")
+            flattenForZip(src, entry, "", items)
+        }
+        val total = items.size.toLong().coerceAtLeast(1L)
         destProvider.openOutput(join(destParentUri, archiveName)).buffered().use { out ->
             ZipOutputStream(out).use { zipOut ->
-                entries.forEachIndexed { i, entry ->
-                    val src = getProvider(entry.uri) ?: throw IOException("No provider for ${entry.uri}")
-                    zipOut.putNextEntry(ZipEntry(entry.name))
-                    if (!entry.isDirectory) {
-                        src.openInput(entry.uri).use { input -> input.copyTo(zipOut) }
+                items.forEachIndexed { i, item ->
+                    zipOut.putNextEntry(ZipEntry(item.entryName))
+                    if (!item.isDirectory) {
+                        item.provider.openInput(item.uri).use { input -> input.copyTo(zipOut) }
                     }
                     zipOut.closeEntry()
-                    emit(OpProgress("Zipping ${entry.name}", (i + 1).toFloat() / total, i + 1L, total))
+                    emit(OpProgress("Zipping ${item.entryName}", (i + 1).toFloat() / total, i + 1L, total))
                 }
             }
         }
         emit(OpProgress("Created $archiveName", 1f, total, total))
     }.flowOn(Dispatchers.IO)
+
+    private suspend fun flattenForZip(
+        provider: StorageProvider,
+        entry: FileEntry,
+        prefix: String,
+        out: MutableList<ZipItem>
+    ) {
+        val name = prefix + entry.name
+        out.add(ZipItem(provider, entry.uri, if (entry.isDirectory) "$name/" else name, entry.isDirectory))
+        if (entry.isDirectory) {
+            val childPrefix = "$name/"
+            provider.list(entry.uri).forEach { child ->
+                flattenForZip(getProvider(child.uri) ?: provider, child, childPrefix, out)
+            }
+        }
+    }
+
+    private data class ZipItem(
+        val provider: StorageProvider,
+        val uri: String,
+        val entryName: String,
+        val isDirectory: Boolean
+    )
 
     suspend fun extract(zipUri: String, sourceParent: String?, destParentUri: String): Flow<OpProgress> = flow {
         val src = getProvider(zipUri) ?: throw IOException("No provider for $zipUri")
@@ -169,6 +229,11 @@ class FileOps(
             total += if (child.isDirectory) directorySize(provider, child.uri) else child.sizeBytes
         }
         return total
+    }
+
+    suspend fun directorySize(uri: String): Long = withContext(Dispatchers.IO) {
+        val provider = getProvider(uri) ?: return@withContext 0L
+        directorySize(provider, uri)
     }
 
     suspend fun folderSizes(uri: String): List<FolderSizeRow> = withContext(Dispatchers.IO) {

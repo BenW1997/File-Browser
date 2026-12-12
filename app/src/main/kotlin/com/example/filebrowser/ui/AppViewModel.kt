@@ -1,6 +1,8 @@
 package com.example.filebrowser.ui
 
 import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -11,17 +13,26 @@ import com.example.filebrowser.domain.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class AppViewModel(
     private val savedStateHandle: SavedStateHandle,
     private val fileOps: FileOps,
-    private val storageProvider: StorageProvider,
+    private val local: LocalProvider,
+    private val saf: SafProvider,
+    private val prefs: SharedPreferences,
     private val trashRepo: TrashRepository
 ) : ViewModel() {
 
     private val internalRoot = "file:///storage/emulated/0"
+
+    private fun browseProvider(uri: String): StorageProvider? = when {
+        uri.startsWith("file://") -> local
+        uri.startsWith("content://") -> saf
+        else -> null
+    }
 
     private fun initialState(uri: String) = PaneUiState(
         stack = listOf(PaneNode(uri, "Internal")),
@@ -35,11 +46,53 @@ class AppViewModel(
     )
     val panes: StateFlow<Map<PaneId, PaneUiState>> = _panes.asStateFlow()
 
+    private val _limitedMode = MutableStateFlow(false)
+    val limitedMode: StateFlow<Boolean> = _limitedMode.asStateFlow()
+
+    private val _pickedRoots = MutableStateFlow(readPickedRoots())
+    val pickedRoots: StateFlow<List<PaneNode>> = _pickedRoots.asStateFlow()
+
+    private fun readPickedRoots(): List<PaneNode> {
+        val raw = prefs.getString("picked_root_names", null) ?: return emptyList()
+        return raw.split('\u001E').mapNotNull { entry ->
+            val parts = entry.split('\u001F')
+            if (parts.size == 2) PaneNode(uri = parts[1], name = parts[0]) else null
+        }
+    }
+
+    fun enterLimitedMode() {
+        _limitedMode.value = true
+        refreshNavItems()
+        val reset: (PaneUiState) -> PaneUiState = { pane ->
+            pane.copy(stack = emptyList(), index = 0, currentUri = null, entries = emptyList(), selectedUris = emptySet(), isMultiSelect = false)
+        }
+        updatePane(PaneId.A, reset)
+        updatePane(PaneId.B, reset)
+    }
+
+    fun addPickedRoot(uri: String, name: String) {
+        val current = _pickedRoots.value.toMutableList()
+        if (current.none { it.uri == uri }) {
+            current.add(PaneNode(uri, name))
+            _pickedRoots.value = current
+            refreshNavItems()
+            val raw = current.joinToString("\u001E") { "${it.name}\u001F${it.uri}" }
+            prefs.edit().putString("picked_root_names", raw).apply()
+        }
+    }
+
     private val _activePane = MutableStateFlow(PaneId.A)
     val activePane: StateFlow<PaneId> = _activePane.asStateFlow()
 
     private val _opProgress = MutableStateFlow<OpProgress?>(null)
     val opProgress: StateFlow<OpProgress?> = _opProgress.asStateFlow()
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    fun consumeMessage() { _message.value = null }
+
+    fun showMessage(msg: String) { _message.value = msg }
 
     private val _inspector = MutableStateFlow<InspectorState>(InspectorState.Idle)
     val inspector: StateFlow<InspectorState> = _inspector.asStateFlow()
@@ -52,13 +105,21 @@ class AppViewModel(
 
     private val _deleteConfirmVisible = MutableStateFlow(false)
     val deleteConfirmVisible: StateFlow<Boolean> = _deleteConfirmVisible.asStateFlow()
-    private val _pendingDeleteUris = MutableStateFlow<Set<String>>(emptySet())
+    private val _pendingDeleteEntries = MutableStateFlow<List<FileEntry>>(emptyList())
+    val pendingDeleteEntries: StateFlow<List<FileEntry>> = _pendingDeleteEntries.asStateFlow()
 
     private val _renameDialogVisible = MutableStateFlow(false)
     val renameDialogVisible: StateFlow<Boolean> = _renameDialogVisible.asStateFlow()
     private val _renameText = MutableStateFlow("")
     val renameText: StateFlow<String> = _renameText.asStateFlow()
     private val _pendingRename = MutableStateFlow<Pair<FileEntry?, String?>>(null to null)
+
+    private val _createDialogVisible = MutableStateFlow(false)
+    val createDialogVisible: StateFlow<Boolean> = _createDialogVisible.asStateFlow()
+    private val _createIsFolder = MutableStateFlow(true)
+    val createIsFolder: StateFlow<Boolean> = _createIsFolder.asStateFlow()
+    private val _createName = MutableStateFlow("")
+    val createName: StateFlow<String> = _createName.asStateFlow()
 
     private val _theme = MutableStateFlow(false)
     val theme: StateFlow<Boolean> = _theme.asStateFlow()
@@ -75,13 +136,28 @@ class AppViewModel(
 
     private val activeJobs = mutableMapOf<String, Job>()
 
-    val navItems: List<NavLocation> = listOf(
-        NavLocation.Storage("Internal", internalRoot),
-        NavLocation.Bookmark("Downloads", "$internalRoot/Download"),
-        NavLocation.Recent("DCIM", "$internalRoot/DCIM"),
-        NavLocation.Archive("Archives", internalRoot),
-        NavLocation.Analyzer("Analyzer", internalRoot)
-    )
+    private val _navItems = MutableStateFlow(buildNavItems())
+    val navItems: StateFlow<List<NavLocation>> = _navItems.asStateFlow()
+
+    private val _activeNav = MutableStateFlow<NavLocation?>(null)
+    val activeNav: StateFlow<NavLocation?> = _activeNav.asStateFlow()
+
+    private fun buildNavItems(): List<NavLocation> {
+        val analyzer = NavLocation.Analyzer("Analyzer", internalRoot)
+        return if (_limitedMode.value) {
+            val roots: List<NavLocation> = _pickedRoots.value.map { NavLocation.Folder(it.name, it.uri) }
+            roots + analyzer
+        } else {
+            listOf(
+                NavLocation.Storage("Internal", internalRoot),
+                NavLocation.Folder("Downloads", "$internalRoot/Download"),
+                NavLocation.Folder("Photos", "$internalRoot/DCIM"),
+                analyzer
+            )
+        }
+    }
+
+    private fun refreshNavItems() { _navItems.value = buildNavItems() }
 
     init {
         restoreState()
@@ -105,9 +181,18 @@ class AppViewModel(
 
     fun setActivePane(pane: PaneId) { _activePane.value = pane }
 
+    fun setSort(pane: PaneId, field: SortField, order: SortOrder) {
+        updatePane(pane) { it.copy(sort = it.sort.copy(field = field, order = order)) }
+    }
+
+    fun setFilterQuery(pane: PaneId, query: String) {
+        updatePane(pane) { it.copy(filterQuery = query) }
+    }
+
     fun handleNavLocation(pane: PaneId, loc: NavLocation) {
+        _activeNav.value = loc
         when (loc) {
-            is NavLocation.Analyzer -> runAnalyzer(pane, loc.uri)
+            is NavLocation.Analyzer -> runAnalyzer(pane, _panes.value[pane]?.currentUri ?: internalRoot)
             else -> navigateTo(pane, loc.uri, loc.name)
         }
     }
@@ -141,14 +226,53 @@ class AppViewModel(
         }
     }
 
+    fun goForward(pane: PaneId) {
+        val state = _panes.value[pane] ?: return
+        if (state.index < state.stack.lastIndex) {
+            val next = state.stack[state.index + 1]
+            updatePane(pane) { it.copy(index = state.index + 1, currentUri = next.uri) }
+            viewModelScope.launch(Dispatchers.IO) { fetchEntries(pane, next.uri) }
+        }
+    }
+
+    fun backPressed() {
+        when {
+            _viewer.value !is ViewerState.Idle -> dismissViewer()
+            _inspector.value !is InspectorState.Idle -> dismissInspector()
+            _analyzer.value != null -> dismissAnalyzer()
+            else -> {
+                val pane = _activePane.value
+                val state = _panes.value[pane]
+                when {
+                    state?.isMultiSelect == true -> clearSelection(pane)
+                    (state?.index ?: 0) > 0 -> goBack(pane)
+                }
+            }
+        }
+    }
+
+    val canHandleBack: StateFlow<Boolean> = combine(
+        _viewer, _inspector, _analyzer, _panes, _activePane
+    ) { viewer, inspector, analyzer, panes, activePane ->
+        viewer !is ViewerState.Idle ||
+            inspector !is InspectorState.Idle ||
+            analyzer != null ||
+            panes[activePane]?.let { it.isMultiSelect || it.index > 0 } == true
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     private suspend fun fetchEntries(pane: PaneId, uri: String) {
         updatePane(pane) { it.copy(isLoading = true, error = null) }
         try {
-            val entries = storageProvider.list(uri)
+            val entries = browseProvider(uri)?.list(uri) ?: emptyList()
             updatePane(pane) { it.copy(entries = entries, isLoading = false, currentUri = uri) }
         } catch (e: Exception) {
             updatePane(pane) { it.copy(isLoading = false, error = e.localizedMessage) }
         }
+    }
+
+    fun retryPane(pane: PaneId) {
+        val uri = _panes.value[pane]?.currentUri ?: return
+        viewModelScope.launch(Dispatchers.IO) { fetchEntries(pane, uri) }
     }
 
     // ----- Selection -----
@@ -172,17 +296,23 @@ class AppViewModel(
     // ----- File operations -----
 
     private fun launchFileOp(tag: String, block: suspend () -> Unit) {
-        activeJobs[tag]?.cancel()
+        if (activeJobs[tag]?.isActive == true) {
+            _message.value = "An operation is already running"
+            return
+        }
         activeJobs[tag] = viewModelScope.launch(Dispatchers.IO) {
             try {
                 block()
             } catch (e: Exception) {
-                _opProgress.value = OpProgress(e.localizedMessage ?: "Operation failed", 0f, 0L, 0L)
+                _opProgress.value = null
+                _message.value = e.localizedMessage ?: "Operation failed"
                 return@launch
             }
             _opProgress.value = null
         }
     }
+
+    fun dismissOpProgress() { _opProgress.value = null }
 
     private fun selectedEntries(pane: PaneId): List<FileEntry> {
         val state = _panes.value[pane] ?: return emptyList()
@@ -194,6 +324,7 @@ class AppViewModel(
         if (selected.isEmpty()) return
         launchFileOp("copy") {
             fileOps.copyOrMove(selected, destUri, false).collect { _opProgress.value = it }
+            _message.value = "Copied ${selected.size} items"
             fetchEntries(pane, _panes.value[pane]?.currentUri ?: "")
         }
     }
@@ -203,6 +334,7 @@ class AppViewModel(
         if (selected.isEmpty()) return
         launchFileOp("move") {
             fileOps.copyOrMove(selected, destUri, true).collect { _opProgress.value = it }
+            _message.value = "Moved ${selected.size} items"
             fetchEntries(pane, _panes.value[pane]?.currentUri ?: "")
         }
     }
@@ -213,6 +345,7 @@ class AppViewModel(
         val dest = _panes.value[pane]?.currentUri ?: return
         launchFileOp("zip") {
             fileOps.zip(selected, dest).collect { _opProgress.value = it }
+            _message.value = "Archive created"
             fetchEntries(pane, dest)
         }
     }
@@ -221,6 +354,7 @@ class AppViewModel(
         val dest = _panes.value[pane]?.currentUri ?: return
         launchFileOp("extract") {
             fileOps.extract(zipUri, null, dest).collect { _opProgress.value = it }
+            _message.value = "Extraction complete"
             fetchEntries(pane, dest)
         }
     }
@@ -236,7 +370,9 @@ class AppViewModel(
         _renameDialogVisible.value = false
         if (entry == null || newName.isBlank()) return
         launchFileOp("rename") {
-            fileOps.batchRename(listOf(RenamePlan(entry.uri, newName)))
+            val result = fileOps.batchRename(listOf(RenamePlan(entry.uri, newName)))
+            val errMsg = result.errorMessage
+            if (errMsg != null) _message.value = errMsg
             fetchEntries(pane, _panes.value[pane]?.currentUri ?: "")
         }
     }
@@ -247,42 +383,88 @@ class AppViewModel(
         _pendingRename.value = null to null
     }
 
-    fun confirmDelete(uris: Set<String>) {
-        _pendingDeleteUris.value = uris
+    fun showCreateDialog(isFolder: Boolean) {
+        _createIsFolder.value = isFolder
+        _createName.value = ""
+        _createDialogVisible.value = true
+    }
+
+    fun onCreateTextChange(text: String) { _createName.value = text }
+
+    fun dismissCreate() { _createDialogVisible.value = false }
+
+    fun executeCreate(pane: PaneId) {
+        val name = _createName.value.trim()
+        if (name.isEmpty()) return
+        val parentUri = _panes.value[pane]?.currentUri
+        val isFolder = _createIsFolder.value
+        _createDialogVisible.value = false
+        if (parentUri == null) {
+            _message.value = "Cannot create in this location"
+            return
+        }
+        launchFileOp("create") {
+            val provider = browseProvider(parentUri)
+            val result = if (isFolder) provider?.createDirectory(parentUri, name) else provider?.createFile(parentUri, name)
+            when {
+                result == null -> _message.value = "Cannot create in this location"
+                result is StorageResult.Err -> _message.value = result.message
+                else -> {
+                    fetchEntries(pane, parentUri)
+                    _message.value = if (isFolder) "Created folder \"$name\"" else "Created file \"$name\""
+                }
+            }
+        }
+    }
+
+    fun confirmDelete(entries: List<FileEntry>) {
+        _pendingDeleteEntries.value = entries
         _deleteConfirmVisible.value = true
     }
 
     fun executeDelete(pane: PaneId) {
-        val uris = _pendingDeleteUris.value
+        val uris = _pendingDeleteEntries.value.map { it.uri }
         val currentUri = _panes.value[pane]?.currentUri
         launchFileOp("delete") {
-            uris.forEach { storageProvider.delete(it) }
+            val errors = uris.mapNotNull { uri -> browseProvider(uri)?.delete(uri)?.errorMessage }
+            if (errors.isNotEmpty()) _message.value = "Deleted with errors: ${errors.joinToString()}"
             if (currentUri != null) fetchEntries(pane, currentUri)
         }
         _deleteConfirmVisible.value = false
-        _pendingDeleteUris.value = emptySet()
+        _pendingDeleteEntries.value = emptyList()
     }
 
     fun cancelDelete() {
         _deleteConfirmVisible.value = false
-        _pendingDeleteUris.value = emptySet()
+        _pendingDeleteEntries.value = emptyList()
     }
 
     // ----- Inspector -----
 
+    private var inspectorJob: Job? = null
+
     fun showInspector(entry: FileEntry) {
-        viewModelScope.launch(Dispatchers.IO) {
+        inspectorJob?.cancel()
+        inspectorJob = viewModelScope.launch(Dispatchers.IO) {
             _inspector.value = InspectorState.Loading
             try {
-                val details = storageProvider.details(entry.uri)
-                if (details != null) {
-                    val hashes = computeHashes(entry)
-                    _inspector.value = InspectorState.Loaded(entry, details, hashes)
+                val details = browseProvider(entry.uri)?.details(entry.uri)
+                if (details == null) {
+                    if (coroutineContext.isActive) _inspector.value = InspectorState.Error("Could not read details for ${entry.name}")
+                    return@launch
+                }
+                if (entry.isDirectory) {
+                    val count = browseProvider(entry.uri)?.list(entry.uri)?.size ?: 0
+                    if (coroutineContext.isActive) _inspector.value = InspectorState.Loaded(entry, details, emptyMap(), hashesComputing = false, folderItemCount = count)
+                    val size = fileOps.directorySize(entry.uri)
+                    if (coroutineContext.isActive) _inspector.value = InspectorState.Loaded(entry, details, emptyMap(), hashesComputing = false, folderItemCount = count, folderSizeBytes = size)
                 } else {
-                    _inspector.value = InspectorState.Error("Could not read details for ${entry.name}")
+                    if (coroutineContext.isActive) _inspector.value = InspectorState.Loaded(entry, details, emptyMap(), hashesComputing = true)
+                    val hashes = computeHashes(entry)
+                    if (coroutineContext.isActive) _inspector.value = InspectorState.Loaded(entry, details, hashes, hashesComputing = false)
                 }
             } catch (e: Exception) {
-                _inspector.value = InspectorState.Error(e.localizedMessage ?: "Could not read details")
+                if (coroutineContext.isActive) _inspector.value = InspectorState.Error(e.localizedMessage ?: "Could not read details")
             }
         }
     }
@@ -299,7 +481,10 @@ class AppViewModel(
         }
     }
 
-    fun dismissInspector() { _inspector.value = InspectorState.Idle }
+    fun dismissInspector() {
+        inspectorJob?.cancel()
+        _inspector.value = InspectorState.Idle
+    }
 
     // ----- Viewer -----
 
@@ -317,36 +502,50 @@ class AppViewModel(
         if (current is ViewerState.Image) _viewer.value = current.copy(zoom = zoom.coerceIn(0.5f, 5f))
     }
 
-    suspend fun loadTextPreview(uri: String, maxBytes: Int = 262_144): String? = withContext(Dispatchers.IO) {
+    fun toggleViewerWrap() {
+        val current = _viewer.value
+        if (current is ViewerState.Text) _viewer.value = current.copy(wrap = !current.wrap)
+    }
+
+    suspend fun loadTextPreview(uri: String, maxBytes: Int = 262_144): TextPreview? = withContext(Dispatchers.IO) {
         runCatching {
-            storageProvider.openInput(uri).use { input ->
-                val buffer = ByteArray(maxBytes)
+            val stream = browseProvider(uri)?.openInput(uri)
+            stream?.use { input ->
+                val buffer = ByteArray(maxBytes + 1)
                 var read = 0
-                while (read < maxBytes) {
-                    val n = input.read(buffer, read, maxBytes - read)
+                while (read < buffer.size) {
+                    val n = input.read(buffer, read, buffer.size - read)
                     if (n == -1) break
                     read += n
                 }
-                String(buffer, 0, read, Charsets.UTF_8)
+                val truncated = read > maxBytes
+                val text = String(buffer, 0, minOf(read, maxBytes), Charsets.UTF_8)
+                TextPreview(text, truncated)
             }
         }.getOrNull()
     }
 
     // ----- Analyzer -----
 
+    private var analyzerJob: Job? = null
+
     fun runAnalyzer(pane: PaneId, uri: String) {
+        analyzerJob?.cancel()
         _analyzer.value = AnalyzerUiState(dirUri = uri, isComputing = true, rows = emptyList(), error = null)
-        viewModelScope.launch(Dispatchers.IO) {
+        analyzerJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val rows = fileOps.folderSizes(uri)
-                _analyzer.value = AnalyzerUiState(dirUri = uri, isComputing = false, rows = rows, error = null)
+                if (coroutineContext.isActive) _analyzer.value = AnalyzerUiState(dirUri = uri, isComputing = false, rows = rows, error = null)
             } catch (e: Exception) {
-                _analyzer.value = AnalyzerUiState(dirUri = uri, isComputing = false, rows = emptyList(), error = e.localizedMessage)
+                if (coroutineContext.isActive) _analyzer.value = AnalyzerUiState(dirUri = uri, isComputing = false, rows = emptyList(), error = e.localizedMessage)
             }
         }
     }
 
-    fun dismissAnalyzer() { _analyzer.value = null }
+    fun dismissAnalyzer() {
+        analyzerJob?.cancel()
+        _analyzer.value = null
+    }
 
     // ----- Misc -----
 
@@ -372,7 +571,8 @@ class AppViewModel(
                 val local = LocalProvider()
                 val saf = SafProvider(app)
                 val ops = FileOps(mapOf("local" to local, "saf" to saf))
-                return AppViewModel(SavedStateHandle(), ops, local, trash) as T
+                val prefs = app.getSharedPreferences("file_browser_prefs", Context.MODE_PRIVATE)
+                return AppViewModel(SavedStateHandle(), ops, local, saf, prefs, trash) as T
             }
         }
     }

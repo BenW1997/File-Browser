@@ -33,8 +33,6 @@ private val TEXT_EXTENSIONS = setOf(
     "js", "ts", "sh", "bat", "ps1", "sql", "html", "htm", "css", "toml", "gitignore",
 )
 
-private val ARCHIVE_EXTENSIONS = setOf("zip", "jar", "apk", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar")
-
 fun FileEntry.kind(): EntryKind = when {
     isDirectory -> EntryKind.FOLDER
     isZip -> EntryKind.ZIP
