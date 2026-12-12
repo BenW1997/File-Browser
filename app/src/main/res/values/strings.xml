@@ -3,4 +3,108 @@
     <string name="app_name">File Commander</string>
     <string name="permission_gate_title">Full file access needed</string>
     <string name="permission_gate_body">File Commander browses the whole file system (internal storage, USB OTG drives, archives). Android requires the \"All files access\" permission for that.\n\nYou can also continue in limited mode, which lets you browse folders you pick manually.</string>
+
+    <!-- Shared action labels -->
+    <string name="back">Back</string>
+    <string name="forward">Forward</string>
+    <string name="create">Create</string>
+    <string name="sort">Sort</string>
+    <string name="search">Search</string>
+    <string name="close_search">Close search</string>
+    <string name="close">Close</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+    <string name="rename">Rename</string>
+    <string name="retry">Retry</string>
+    <string name="details">Details</string>
+    <string name="selected">Selected</string>
+    <string name="more_actions">More actions</string>
+    <string name="select_all">Select all</string>
+
+    <!-- Theme toggle -->
+    <string name="theme_dark">Switch to dark theme</string>
+    <string name="theme_light">Switch to light theme</string>
+
+    <!-- Sort menu -->
+    <string name="ascending">Ascending</string>
+    <string name="descending">Descending</string>
+    <string name="name">Name</string>
+    <string name="size">Size</string>
+    <string name="date">Date</string>
+    <string name="extension">Extension</string>
+
+    <!-- Toolbar / search / create-rename dialogs -->
+    <string name="search_this_folder">Search this folder</string>
+    <string name="new_folder">New folder</string>
+    <string name="new_file">New file</string>
+    <string name="new_name">New name</string>
+    <string name="cannot_be_undone">This action cannot be undone.</string>
+    <string name="and_n_more">, ... and %1$d more</string>
+    <plurals name="delete_confirm_title">
+        <item quantity="one">Delete %1$d item?</item>
+        <item quantity="other">Delete %1$d items?</item>
+    </plurals>
+    <string name="no_app_to_open">No app can open this file</string>
+
+    <!-- Inspector -->
+    <string name="file_details">File Details</string>
+    <string name="no_file_selected">No file selected</string>
+    <string name="path">Path</string>
+    <string name="modified">Modified</string>
+    <string name="items">Items</string>
+    <string name="mime_type">MIME Type</string>
+    <string name="computing">Computing…</string>
+    <string name="checksums">Checksums</string>
+    <string name="computing_checksums">Computing checksums…</string>
+    <string name="copied">Copied</string>
+    <string name="copy_hash">Copy %1$s hash</string>
+
+    <!-- Pane header / empty states / selection toolbar -->
+    <string name="root">Root</string>
+    <string name="add_folder_to_browse">Add a folder to browse</string>
+    <string name="add_folder">Add folder</string>
+    <string name="clear_selection">Clear selection</string>
+    <string name="folder_empty">This folder is empty</string>
+    <string name="no_matches">No matches</string>
+    <string name="kind_folder">Folder</string>
+    <string name="copy_to_other_pane">Copy to other pane</string>
+    <string name="move_to_other_pane">Move to other pane</string>
+    <string name="zip_selection">Zip selection</string>
+    <string name="extract_zip">Extract zip</string>
+    <string name="selected_count">%1$d selected</string>
+
+    <!-- Image / text viewer -->
+    <string name="image">Image</string>
+    <string name="zoom_out">Zoom out</string>
+    <string name="zoom_in">Zoom in</string>
+    <string name="zoom_percent">Zoom %1$d percent</string>
+    <string name="could_not_load_file">Could not load file</string>
+    <string name="unwrap_lines">Unwrap lines</string>
+    <string name="wrap_lines">Wrap lines</string>
+    <string name="truncated_preview">Truncated at 256 KB</string>
+
+    <!-- Storage analyzer -->
+    <string name="storage_analyzer">Storage Analyzer</string>
+    <string name="no_files_found">No files found</string>
+
+    <!-- Permission gate buttons -->
+    <string name="grant_all_files">Grant all-files access</string>
+    <string name="continue_limited">Continue in limited mode</string>
+
+    <!-- Operation feedback (emitted by the ViewModel) -->
+    <string name="operation_already_running">An operation is already running</string>
+    <string name="operation_failed">Operation failed</string>
+    <string name="archive_created">Archive created</string>
+    <string name="extraction_complete">Extraction complete</string>
+    <string name="cannot_create_location">Cannot create in this location</string>
+    <string name="deleted_with_errors">Deleted with errors: %1$s</string>
+    <plurals name="copied_items">
+        <item quantity="one">Copied %1$d item</item>
+        <item quantity="other">Copied %1$d items</item>
+    </plurals>
+    <plurals name="moved_items">
+        <item quantity="one">Moved %1$d item</item>
+        <item quantity="other">Moved %1$d items</item>
+    </plurals>
 </resources>

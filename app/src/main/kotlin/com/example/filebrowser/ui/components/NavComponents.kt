@@ -112,7 +112,7 @@ fun PaneView(
     val error = state.error
     val folderLabel = state.stack.getOrNull(state.index)?.name
         ?: state.currentUri?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-        ?: "Root"
+        ?: stringResource(R.string.root)
     val limitedMode by appViewModel.limitedMode.collectAsState()
     val visibleEntries = remember(state.entries, state.sort, state.filterQuery) {
         val query = state.filterQuery.trim().lowercase()
@@ -140,10 +140,10 @@ fun PaneView(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
                 ) {
                     IconButton(onClick = { appViewModel.goBack(paneId) }, enabled = state.index > 0) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                     IconButton(onClick = { appViewModel.goForward(paneId) }, enabled = state.index < state.stack.lastIndex) {
-                        Icon(Icons.AutoMirrored.Filled.Forward, contentDescription = "Forward")
+                        Icon(Icons.AutoMirrored.Filled.Forward, contentDescription = stringResource(R.string.forward))
                     }
                     Text(
                         text = folderLabel,
@@ -154,12 +154,12 @@ fun PaneView(
                     )
                     if (limitedMode) {
                         IconButton(onClick = { onAddFolder(paneId) }) {
-                            Icon(Icons.Default.CreateNewFolder, contentDescription = "Add folder")
+                            Icon(Icons.Default.CreateNewFolder, contentDescription = stringResource(R.string.add_folder))
                         }
                     }
                     if (state.isMultiSelect) {
                         IconButton(onClick = { appViewModel.clearSelection(paneId) }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear selection")
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.clear_selection))
                         }
                     }
                 }
@@ -197,13 +197,13 @@ fun PaneView(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "Add a folder to browse",
+                        text = stringResource(R.string.add_folder_to_browse),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(12.dp))
                     Button(onClick = { onAddFolder(paneId) }) {
-                        Text("Add folder")
+                        Text(stringResource(R.string.add_folder))
                     }
                 }
             }
@@ -219,20 +219,20 @@ fun PaneView(
                         modifier = Modifier.padding(16.dp)
                     )
                     Button(onClick = { onRetry() }) {
-                        Text("Retry")
+                        Text(stringResource(R.string.retry))
                     }
                 }
             }
             state.entries.isEmpty() -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = "This folder is empty",
+                    text = stringResource(R.string.folder_empty),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp)
                 )
             }
             visibleEntries.isEmpty() -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = "No matches",
+                    text = stringResource(R.string.no_matches),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp)
                 )
@@ -275,7 +275,7 @@ private fun EntryRow(
     onDelete: () -> Unit
 ) {
     val date = formatDateTime(entry.modifiedMillis)
-    val secondary = if (entry.isDirectory) "Folder"
+    val secondary = if (entry.isDirectory) stringResource(R.string.kind_folder)
         else if (date == "—") formatBytes(entry.sizeBytes)
         else "${formatBytes(entry.sizeBytes)} · $date"
     var showMenu by remember { mutableStateOf(false) }
@@ -311,22 +311,22 @@ private fun EntryRow(
             )
         }
         when {
-            selected -> Icon(Icons.Default.CheckCircle, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+            selected -> Icon(Icons.Default.CheckCircle, contentDescription = stringResource(R.string.selected), tint = MaterialTheme.colorScheme.primary)
             else -> {
                 IconButton(onClick = { showMenu = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "More actions")
+                    Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_actions))
                 }
                 DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Details") },
+                        text = { Text(stringResource(R.string.details)) },
                         onClick = { onInfo(); showMenu = false }
                     )
                     DropdownMenuItem(
-                        text = { Text("Rename") },
+                        text = { Text(stringResource(R.string.rename)) },
                         onClick = { onRename(); showMenu = false }
                     )
                     DropdownMenuItem(
-                        text = { Text("Delete") },
+                        text = { Text(stringResource(R.string.delete)) },
                         onClick = { onDelete(); showMenu = false }
                     )
                 }
@@ -354,39 +354,39 @@ private fun SelectionToolbar(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("$count selected", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.selected_count, count), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
         IconButton(onClick = onDelete) {
-            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
+            Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
         }
         IconButton(onClick = { showMenu = true }) {
-            Icon(Icons.Default.MoreVert, contentDescription = "More actions")
+            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_actions))
         }
         DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
             DropdownMenuItem(
-                text = { Text("Select all") },
+                text = { Text(stringResource(R.string.select_all)) },
                 onClick = { onSelectAll(); showMenu = false }
             )
             DropdownMenuItem(
-                text = { Text("Copy to other pane") },
+                text = { Text(stringResource(R.string.copy_to_other_pane)) },
                 onClick = { onCopy(); showMenu = false },
                 enabled = canCrossPane
             )
             DropdownMenuItem(
-                text = { Text("Move to other pane") },
+                text = { Text(stringResource(R.string.move_to_other_pane)) },
                 onClick = { onMove(); showMenu = false },
                 enabled = canCrossPane
             )
             DropdownMenuItem(
-                text = { Text("Zip selection") },
+                text = { Text(stringResource(R.string.zip_selection)) },
                 onClick = { onZip(); showMenu = false }
             )
             DropdownMenuItem(
-                text = { Text("Extract zip") },
+                text = { Text(stringResource(R.string.extract_zip)) },
                 onClick = { onExtract(); showMenu = false },
                 enabled = canExtract
             )
             DropdownMenuItem(
-                text = { Text("Rename") },
+                text = { Text(stringResource(R.string.rename)) },
                 onClick = { onRename(); showMenu = false },
                 enabled = canRename
             )
@@ -402,12 +402,14 @@ fun ViewerOverlay(
 ) {
     when (state) {
         is ViewerState.Image -> {
-            val fileName = state.uri.substringAfterLast('/').ifBlank { "Image" }
+            val fileName = state.uri.substringAfterLast('/').ifBlank { stringResource(R.string.image) }
             var pan by remember(state.uri) { mutableStateOf(Offset.Zero) }
             BoxWithConstraints(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 val density = LocalDensity.current
                 val vpW = maxWidth.value * density.density
                 val vpH = maxHeight.value * density.density
+                val zoomPercent = (state.zoom * 100).toInt()
+                val zoomDesc = stringResource(R.string.zoom_percent, zoomPercent)
                 AsyncImage(
                     model = state.uri,
                     contentDescription = fileName,
@@ -436,19 +438,19 @@ fun ViewerOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { appViewModel.setViewerZoom(state.zoom - 0.25f) }) {
-                        Icon(Icons.Default.Remove, contentDescription = "Zoom out")
+                        Icon(Icons.Default.Remove, contentDescription = stringResource(R.string.zoom_out))
                     }
                     Text(
-                        "${(state.zoom * 100).toInt()}%",
+                        "$zoomPercent%",
                         color = MaterialTheme.colorScheme.onBackground,
                         style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.semantics { contentDescription = "Zoom ${(state.zoom * 100).toInt()} percent" }
+                        modifier = Modifier.semantics { contentDescription = zoomDesc }
                     )
                     IconButton(onClick = { appViewModel.setViewerZoom(state.zoom + 0.25f) }) {
-                        Icon(Icons.Default.Add, contentDescription = "Zoom in")
+                        Icon(Icons.Default.Add, contentDescription = stringResource(R.string.zoom_in))
                     }
                     IconButton(onClick = { appViewModel.dismissViewer() }) {
-                        Icon(Icons.Default.Close, contentDescription = "Close")
+                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
                     }
                 }
             }
@@ -469,17 +471,17 @@ fun ViewerOverlay(
                     errored -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                "Could not load file",
+                                stringResource(R.string.could_not_load_file),
                                 color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = { retryTick++ }) {
-                                    Text("Retry")
+                                    Text(stringResource(R.string.retry))
                                 }
                                 OutlinedButton(onClick = { appViewModel.dismissViewer() }) {
-                                    Text("Close")
+                                    Text(stringResource(R.string.close))
                                 }
                             }
                         }
@@ -502,17 +504,17 @@ fun ViewerOverlay(
                             IconButton(onClick = { appViewModel.toggleViewerWrap() }) {
                                 Icon(
                                     Icons.Default.FormatLineSpacing,
-                                    contentDescription = if (state.wrap) "Unwrap lines" else "Wrap lines",
+                                    contentDescription = if (state.wrap) stringResource(R.string.unwrap_lines) else stringResource(R.string.wrap_lines),
                                     tint = if (state.wrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             IconButton(onClick = { appViewModel.dismissViewer() }) {
-                                Icon(Icons.Default.Close, contentDescription = "Close")
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
                             }
                         }
                         if (current.truncated) {
                             Text(
-                                "Truncated at 256 KB",
+                                stringResource(R.string.truncated_preview),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.padding(horizontal = 8.dp)
@@ -566,8 +568,8 @@ fun AnalyzerSheet(
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Storage Analyzer", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close") }
+                Text(stringResource(R.string.storage_analyzer), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close)) }
             }
             Text(
                 state.dirUri,
@@ -583,7 +585,7 @@ fun AnalyzerSheet(
                         CircularProgressIndicator()
                         Spacer(Modifier.height(12.dp))
                         TextButton(onClick = onDismiss) {
-                            Text("Cancel")
+                            Text(stringResource(R.string.cancel))
                         }
                     }
                 }
@@ -592,13 +594,13 @@ fun AnalyzerSheet(
                         Text(error, color = MaterialTheme.colorScheme.error)
                         Spacer(Modifier.height(8.dp))
                         Button(onClick = { onRetry() }) {
-                            Text("Retry")
+                            Text(stringResource(R.string.retry))
                         }
                     }
                 }
                 else -> if (state.rows.isEmpty() || maxSize <= 0L) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("No files found", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.no_files_found), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -660,8 +662,8 @@ fun PermissionGate(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(24.dp))
-        Button(onClick = onGrant, modifier = Modifier.fillMaxWidth()) { Text("Grant all-files access") }
+        Button(onClick = onGrant, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.grant_all_files)) }
         Spacer(Modifier.height(8.dp))
-        TextButton(onClick = onLimited, modifier = Modifier.fillMaxWidth()) { Text("Continue in limited mode") }
+        TextButton(onClick = onLimited, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.continue_limited)) }
     }
 }

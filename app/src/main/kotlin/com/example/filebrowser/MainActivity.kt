@@ -24,14 +24,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModelProvider
+import com.example.filebrowser.R
 import com.example.filebrowser.domain.model.*
 import com.example.filebrowser.ui.AppViewModel
 import com.example.filebrowser.ui.components.*
@@ -43,12 +48,24 @@ class MainActivity : ComponentActivity() {
         setContent {
             val appViewModel: AppViewModel = viewModel(factory = AppViewModel.factory(application))
             val theme by appViewModel.theme.collectAsState()
-            FileBrowserTheme(darkTheme = true, useOledTheme = !theme, useDynamicColor = theme) {
+            FileBrowserTheme(darkTheme = !theme, useOledTheme = true) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     AppContent(appViewModel)
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val appViewModel = ViewModelProvider(this, AppViewModel.factory(application))
+            .get(AppViewModel::class.java)
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
+        appViewModel.setPermissions(granted)
     }
 }
 
@@ -121,6 +138,7 @@ private fun MainContent(appViewModel: AppViewModel) {
     val createName by appViewModel.createName.collectAsState()
     val message by appViewModel.message.collectAsState()
     val canHandleBack by appViewModel.canHandleBack.collectAsState()
+    val theme by appViewModel.theme.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(message) {
@@ -147,7 +165,7 @@ private fun MainContent(appViewModel: AppViewModel) {
         try {
             context.startActivity(intent)
         } catch (e: ActivityNotFoundException) {
-            appViewModel.showMessage("No app can open this file")
+            appViewModel.showMessage(context.getString(R.string.no_app_to_open))
         }
     }
 
@@ -181,30 +199,30 @@ private fun MainContent(appViewModel: AppViewModel) {
                     TextField(
                         value = panes[activePane]?.filterQuery ?: "",
                         onValueChange = { appViewModel.setFilterQuery(activePane, it) },
-                        placeholder = { Text("Search this folder") },
+                        placeholder = { Text(stringResource(R.string.search_this_folder)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
-                    Text("File Commander")
+                    Text(stringResource(R.string.app_name))
                 }
             },
             actions = {
                 var sortOpen by remember { mutableStateOf(false) }
                 var createOpen by remember { mutableStateOf(false) }
                 IconButton(onClick = { createOpen = true }) {
-                    Icon(Icons.Default.Add, contentDescription = "Create")
+                    Icon(Icons.Default.Add, contentDescription = stringResource(R.string.create))
                 }
                 DropdownMenu(expanded = createOpen, onDismissRequest = { createOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text("New folder") },
+                        text = { Text(stringResource(R.string.new_folder)) },
                         onClick = {
                             appViewModel.showCreateDialog(true)
                             createOpen = false
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("New file") },
+                        text = { Text(stringResource(R.string.new_file)) },
                         onClick = {
                             appViewModel.showCreateDialog(false)
                             createOpen = false
@@ -212,14 +230,14 @@ private fun MainContent(appViewModel: AppViewModel) {
                     )
                 }
                 IconButton(onClick = { sortOpen = true }) {
-                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
+                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = stringResource(R.string.sort))
                 }
                 DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
                     listOf(
-                        "Name" to SortField.NAME,
-                        "Size" to SortField.SIZE,
-                        "Date" to SortField.DATE,
-                        "Extension" to SortField.EXTENSION
+                        stringResource(R.string.name) to SortField.NAME,
+                        stringResource(R.string.size) to SortField.SIZE,
+                        stringResource(R.string.date) to SortField.DATE,
+                        stringResource(R.string.extension) to SortField.EXTENSION
                     ).forEach { (label, field) ->
                         DropdownMenuItem(
                             text = { Text(label) },
@@ -234,7 +252,7 @@ private fun MainContent(appViewModel: AppViewModel) {
                     }
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
                     DropdownMenuItem(
-                        text = { Text("Ascending") },
+                        text = { Text(stringResource(R.string.ascending)) },
                         leadingIcon = if (activeSort?.order == SortOrder.ASC) {
                             { Icon(Icons.Default.Check, contentDescription = null) }
                         } else null,
@@ -244,7 +262,7 @@ private fun MainContent(appViewModel: AppViewModel) {
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Descending") },
+                        text = { Text(stringResource(R.string.descending)) },
                         leadingIcon = if (activeSort?.order == SortOrder.DESC) {
                             { Icon(Icons.Default.Check, contentDescription = null) }
                         } else null,
@@ -260,7 +278,13 @@ private fun MainContent(appViewModel: AppViewModel) {
                 }) {
                     Icon(
                         if (searchOpen) Icons.Default.Close else Icons.Default.Search,
-                        contentDescription = if (searchOpen) "Close search" else "Search"
+                        contentDescription = if (searchOpen) stringResource(R.string.close_search) else stringResource(R.string.search)
+                    )
+                }
+                IconButton(onClick = { appViewModel.toggleTheme() }) {
+                    Icon(
+                        if (theme) Icons.Default.DarkMode else Icons.Default.LightMode,
+                        contentDescription = if (theme) stringResource(R.string.theme_dark) else stringResource(R.string.theme_light)
                     )
                 }
             }
@@ -339,7 +363,7 @@ private fun MainContent(appViewModel: AppViewModel) {
                                 )
                             }
                             IconButton(onClick = { appViewModel.dismissOpProgress() }) {
-                                Icon(Icons.Default.Close, contentDescription = "Dismiss")
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.dismiss))
                             }
                         }
                         Spacer(Modifier.height(6.dp))
@@ -365,24 +389,24 @@ private fun MainContent(appViewModel: AppViewModel) {
     if (deleteConfirmVisible) {
         val names = pendingDeleteEntries.map { it.name }
         val shown = if (names.size > 5) names.take(5) else names
-        val suffix = if (names.size > 5) ", ... and ${names.size - 5} more" else ""
+        val suffix = if (names.size > 5) stringResource(R.string.and_n_more, names.size - 5) else ""
         AlertDialog(
             onDismissRequest = { appViewModel.cancelDelete() },
-            title = { Text("Delete ${names.size} item${if (names.size == 1) "" else "s"}?") },
+            title = { Text(LocalContext.current.resources.getQuantityString(R.plurals.delete_confirm_title, names.size, names.size)) },
             text = {
                 Column {
                     Text("${shown.joinToString()}$suffix", style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
-                    Text("This action cannot be undone.", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.cannot_be_undone), color = MaterialTheme.colorScheme.error)
                 }
             },
             confirmButton = {
                 TextButton(onClick = { appViewModel.executeDelete(activePane) }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { appViewModel.cancelDelete() }) { Text("Cancel") }
+                TextButton(onClick = { appViewModel.cancelDelete() }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }
@@ -390,20 +414,20 @@ private fun MainContent(appViewModel: AppViewModel) {
     if (renameDialogVisible) {
         AlertDialog(
             onDismissRequest = { appViewModel.dismissRename() },
-            title = { Text("Rename") },
+            title = { Text(stringResource(R.string.rename)) },
             text = {
                 OutlinedTextField(
                     value = renameText,
                     onValueChange = { appViewModel.onRenameTextChange(it) },
-                    label = { Text("New name") },
+                    label = { Text(stringResource(R.string.new_name)) },
                     singleLine = true
                 )
             },
             confirmButton = {
-                TextButton(onClick = { appViewModel.executeRename(renameText, activePane) }) { Text("Rename") }
+                TextButton(onClick = { appViewModel.executeRename(renameText, activePane) }) { Text(stringResource(R.string.rename)) }
             },
             dismissButton = {
-                TextButton(onClick = { appViewModel.dismissRename() }) { Text("Cancel") }
+                TextButton(onClick = { appViewModel.dismissRename() }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }
@@ -411,20 +435,20 @@ private fun MainContent(appViewModel: AppViewModel) {
     if (createDialogVisible) {
         AlertDialog(
             onDismissRequest = { appViewModel.dismissCreate() },
-            title = { Text(if (createIsFolder) "New folder" else "New file") },
+            title = { Text(if (createIsFolder) stringResource(R.string.new_folder) else stringResource(R.string.new_file)) },
             text = {
                 OutlinedTextField(
                     value = createName,
                     onValueChange = { appViewModel.onCreateTextChange(it) },
-                    label = { Text("Name") },
+                    label = { Text(stringResource(R.string.name)) },
                     singleLine = true
                 )
             },
             confirmButton = {
-                TextButton(onClick = { appViewModel.executeCreate(activePane) }) { Text("Create") }
+                TextButton(onClick = { appViewModel.executeCreate(activePane) }) { Text(stringResource(R.string.create)) }
             },
             dismissButton = {
-                TextButton(onClick = { appViewModel.dismissCreate() }) { Text("Cancel") }
+                TextButton(onClick = { appViewModel.dismissCreate() }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }

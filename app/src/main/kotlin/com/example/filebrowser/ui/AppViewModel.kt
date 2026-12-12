@@ -7,6 +7,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.filebrowser.R
 import com.example.filebrowser.data.ops.*
 import com.example.filebrowser.data.storage.*
 import com.example.filebrowser.domain.model.*
@@ -18,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class AppViewModel(
+    private val appContext: Context,
     private val savedStateHandle: SavedStateHandle,
     private val fileOps: FileOps,
     private val local: LocalProvider,
@@ -297,7 +299,7 @@ class AppViewModel(
 
     private fun launchFileOp(tag: String, block: suspend () -> Unit) {
         if (activeJobs[tag]?.isActive == true) {
-            _message.value = "An operation is already running"
+            _message.value = appContext.getString(R.string.operation_already_running)
             return
         }
         activeJobs[tag] = viewModelScope.launch(Dispatchers.IO) {
@@ -305,7 +307,7 @@ class AppViewModel(
                 block()
             } catch (e: Exception) {
                 _opProgress.value = null
-                _message.value = e.localizedMessage ?: "Operation failed"
+                _message.value = e.localizedMessage ?: appContext.getString(R.string.operation_failed)
                 return@launch
             }
             _opProgress.value = null
@@ -324,7 +326,7 @@ class AppViewModel(
         if (selected.isEmpty()) return
         launchFileOp("copy") {
             fileOps.copyOrMove(selected, destUri, false).collect { _opProgress.value = it }
-            _message.value = "Copied ${selected.size} items"
+            _message.value = appContext.resources.getQuantityString(R.plurals.copied_items, selected.size, selected.size)
             fetchEntries(pane, _panes.value[pane]?.currentUri ?: "")
         }
     }
@@ -334,7 +336,7 @@ class AppViewModel(
         if (selected.isEmpty()) return
         launchFileOp("move") {
             fileOps.copyOrMove(selected, destUri, true).collect { _opProgress.value = it }
-            _message.value = "Moved ${selected.size} items"
+            _message.value = appContext.resources.getQuantityString(R.plurals.moved_items, selected.size, selected.size)
             fetchEntries(pane, _panes.value[pane]?.currentUri ?: "")
         }
     }
@@ -345,7 +347,7 @@ class AppViewModel(
         val dest = _panes.value[pane]?.currentUri ?: return
         launchFileOp("zip") {
             fileOps.zip(selected, dest).collect { _opProgress.value = it }
-            _message.value = "Archive created"
+            _message.value = appContext.getString(R.string.archive_created)
             fetchEntries(pane, dest)
         }
     }
@@ -354,7 +356,7 @@ class AppViewModel(
         val dest = _panes.value[pane]?.currentUri ?: return
         launchFileOp("extract") {
             fileOps.extract(zipUri, null, dest).collect { _opProgress.value = it }
-            _message.value = "Extraction complete"
+            _message.value = appContext.getString(R.string.extraction_complete)
             fetchEntries(pane, dest)
         }
     }
@@ -400,14 +402,14 @@ class AppViewModel(
         val isFolder = _createIsFolder.value
         _createDialogVisible.value = false
         if (parentUri == null) {
-            _message.value = "Cannot create in this location"
+            _message.value = appContext.getString(R.string.cannot_create_location)
             return
         }
         launchFileOp("create") {
             val provider = browseProvider(parentUri)
             val result = if (isFolder) provider?.createDirectory(parentUri, name) else provider?.createFile(parentUri, name)
             when {
-                result == null -> _message.value = "Cannot create in this location"
+                result == null -> _message.value = appContext.getString(R.string.cannot_create_location)
                 result is StorageResult.Err -> _message.value = result.message
                 else -> {
                     fetchEntries(pane, parentUri)
@@ -427,7 +429,7 @@ class AppViewModel(
         val currentUri = _panes.value[pane]?.currentUri
         launchFileOp("delete") {
             val errors = uris.mapNotNull { uri -> browseProvider(uri)?.delete(uri)?.errorMessage }
-            if (errors.isNotEmpty()) _message.value = "Deleted with errors: ${errors.joinToString()}"
+            if (errors.isNotEmpty()) _message.value = appContext.getString(R.string.deleted_with_errors, errors.joinToString())
             if (currentUri != null) fetchEntries(pane, currentUri)
         }
         _deleteConfirmVisible.value = false
@@ -549,7 +551,10 @@ class AppViewModel(
 
     // ----- Misc -----
 
-    fun toggleTheme() { _theme.value = !_theme.value }
+    fun toggleTheme() {
+        _theme.value = !_theme.value
+        savedStateHandle["theme"] = _theme.value
+    }
     fun setPermissions(granted: Boolean) { _permissions.value = granted }
 
     private fun updatePane(pane: PaneId, transform: (PaneUiState) -> PaneUiState) {
@@ -572,7 +577,7 @@ class AppViewModel(
                 val saf = SafProvider(app)
                 val ops = FileOps(mapOf("local" to local, "saf" to saf))
                 val prefs = app.getSharedPreferences("file_browser_prefs", Context.MODE_PRIVATE)
-                return AppViewModel(SavedStateHandle(), ops, local, saf, prefs, trash) as T
+                return AppViewModel(app, SavedStateHandle(), ops, local, saf, prefs, trash) as T
             }
         }
     }

@@ -12,9 +12,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.filebrowser.R
 import com.example.filebrowser.data.storage.FileEntry
 import com.example.filebrowser.data.storage.formatBytes
 import com.example.filebrowser.data.storage.formatDateTime
@@ -74,11 +76,11 @@ private fun InspectorContent(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "File Details",
+                text = stringResource(R.string.file_details),
                 style = MaterialTheme.typography.titleLarge
             )
             IconButton(onClick = onDismiss) {
-                Icon(Icons.Default.Close, "Close")
+                Icon(Icons.Default.Close, stringResource(R.string.close))
             }
         }
 
@@ -87,7 +89,7 @@ private fun InspectorContent(
         when (state) {
             is InspectorState.Idle -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No file selected", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.no_file_selected), style = MaterialTheme.typography.bodyMedium)
                 }
             }
             is InspectorState.Loading -> {
@@ -109,19 +111,19 @@ private fun InspectorContent(
                     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    FileDetailItem(label = "Name", value = state.entry.name)
-                    FileDetailItem(label = "Path", value = state.entry.uri)
-                    FileDetailItem(label = "Modified", value = formatDateTime(state.entry.modifiedMillis))
+                    FileDetailItem(label = stringResource(R.string.name), value = state.entry.name)
+                    FileDetailItem(label = stringResource(R.string.path), value = state.entry.uri)
+                    FileDetailItem(label = stringResource(R.string.modified), value = formatDateTime(state.entry.modifiedMillis))
                     if (state.entry.isDirectory) {
-                        FileDetailItem(label = "Items", value = state.folderItemCount?.toString() ?: "Computing…")
-                        FileDetailItem(label = "Size", value = state.folderSizeBytes?.let { formatBytes(it) } ?: "Computing…")
+                        FileDetailItem(label = stringResource(R.string.items), value = state.folderItemCount?.toString() ?: stringResource(R.string.computing))
+                        FileDetailItem(label = stringResource(R.string.size), value = state.folderSizeBytes?.let { formatBytes(it) } ?: stringResource(R.string.computing))
                     } else {
-                        FileDetailItem(label = "Size", value = formatBytes(state.entry.sizeBytes))
-                        FileDetailItem(label = "MIME Type", value = state.entry.mimeType)
+                        FileDetailItem(label = stringResource(R.string.size), value = formatBytes(state.entry.sizeBytes))
+                        FileDetailItem(label = stringResource(R.string.mime_type), value = state.entry.mimeType)
                         HorizontalDivider()
-                        Text("Checksums", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.checksums), style = MaterialTheme.typography.labelLarge)
                         if (state.hashesComputing) {
-                            Text("Computing checksums…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.computing_checksums), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         state.hashes.forEach { (algo, hash) ->
                             Column(modifier = Modifier.padding(vertical = 4.dp)) {
@@ -130,9 +132,9 @@ private fun InspectorContent(
                                     Text(hash, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                                     IconButton(onClick = {
                                         clipboard.setText(AnnotatedString(hash))
-                                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, context.getString(R.string.copied), Toast.LENGTH_SHORT).show()
                                     }) {
-                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy $algo hash")
+                                        Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.copy_hash, algo))
                                     }
                                 }
                             }
