@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -125,8 +126,6 @@ private fun MainContent(appViewModel: AppViewModel) {
     val activePane by appViewModel.activePane.collectAsState()
     val panes by appViewModel.panes.collectAsState()
     val activeSort = panes[activePane]?.sort
-    val navItems by appViewModel.navItems.collectAsState()
-    val activeNav by appViewModel.activeNav.collectAsState()
     val inspector by appViewModel.inspector.collectAsState()
     val viewer by appViewModel.viewer.collectAsState()
     val analyzer by appViewModel.analyzer.collectAsState()
@@ -207,12 +206,22 @@ private fun MainContent(appViewModel: AppViewModel) {
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
-                    Text(stringResource(R.string.app_name))
+                    Text(
+                        stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2
+                    )
                 }
             },
             actions = {
                 var sortOpen by remember { mutableStateOf(false) }
                 var createOpen by remember { mutableStateOf(false) }
+                IconButton(onClick = { appViewModel.openAnalyzer(activePane) }) {
+                    Icon(
+                        Icons.Default.Analytics,
+                        contentDescription = stringResource(R.string.storage_analyzer)
+                    )
+                }
                 IconButton(onClick = { createOpen = true }) {
                     Icon(Icons.Default.Add, contentDescription = stringResource(R.string.create))
                 }
@@ -308,13 +317,6 @@ private fun MainContent(appViewModel: AppViewModel) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Row(modifier = Modifier.fillMaxSize()) {
-                        if (!isCompact) {
-                            AppNavigationRail(
-                                navItems = navItems,
-                                activeNav = activeNav,
-                                onNavigate = { loc -> appViewModel.handleNavLocation(activePane, loc) }
-                            )
-                        }
                         if (showDualPane) {
                             PaneView(PaneId.A, appViewModel, showDualPane, onOpenExternal, onAddFolder, onRetry = { appViewModel.retryPane(PaneId.A) }, modifier = Modifier.weight(1f))
                             Spacer(
@@ -398,13 +400,6 @@ private fun MainContent(appViewModel: AppViewModel) {
                     SnackbarHost(
                         hostState = snackbarHostState,
                         modifier = Modifier.align(Alignment.BottomCenter)
-                    )
-                }
-                if (isCompact) {
-                    AppNavigationBar(
-                        navItems = navItems,
-                        activeNav = activeNav,
-                        onNavigate = { loc -> appViewModel.handleNavLocation(activePane, loc) }
                     )
                 }
             }

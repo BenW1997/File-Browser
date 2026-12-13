@@ -4,16 +4,6 @@ import androidx.compose.runtime.Immutable
 import com.example.filebrowser.data.storage.FileDetails
 import com.example.filebrowser.data.storage.FileEntry
 
-@Immutable
-sealed interface NavLocation {
-    val name: String
-    val uri: String
-
-    data class Storage(override val name: String, override val uri: String) : NavLocation
-    data class Folder(override val name: String, override val uri: String) : NavLocation
-    data class Analyzer(override val name: String, override val uri: String) : NavLocation
-}
-
 enum class PaneId { A, B }
 
 @Immutable

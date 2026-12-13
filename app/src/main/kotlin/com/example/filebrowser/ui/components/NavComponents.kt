@@ -46,68 +46,6 @@ import com.example.filebrowser.domain.model.*
 import com.example.filebrowser.ui.AppViewModel
 import java.util.Comparator
 
-@Composable
-fun AppNavigationRail(
-    navItems: List<NavLocation>,
-    activeNav: NavLocation?,
-    onNavigate: (NavLocation) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    NavigationRail(
-        modifier = modifier.fillMaxHeight(),
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        navItems.forEach { item ->
-            NavigationRailItem(
-                selected = item == activeNav,
-                onClick = { onNavigate(item) },
-                icon = {
-                    Icon(
-                        when (item) {
-                            is NavLocation.Storage -> Icons.Default.Storage
-                            is NavLocation.Folder -> Icons.Default.Folder
-                            is NavLocation.Analyzer -> Icons.Default.Analytics
-                        },
-                        contentDescription = item.name
-                    )
-                },
-                label = { Text(item.name) }
-            )
-        }
-    }
-}
-
-@Composable
-fun AppNavigationBar(
-    navItems: List<NavLocation>,
-    activeNav: NavLocation?,
-    onNavigate: (NavLocation) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    NavigationBar(
-        modifier = modifier.fillMaxWidth(),
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        navItems.forEach { item ->
-            NavigationBarItem(
-                selected = item == activeNav,
-                onClick = { onNavigate(item) },
-                icon = {
-                    Icon(
-                        when (item) {
-                            is NavLocation.Storage -> Icons.Default.Storage
-                            is NavLocation.Folder -> Icons.Default.Folder
-                            is NavLocation.Analyzer -> Icons.Default.Analytics
-                        },
-                        contentDescription = item.name
-                    )
-                },
-                label = { Text(item.name) }
-            )
-        }
-    }
-}
-
 private fun entryComparator(sort: SortSpec): Comparator<FileEntry> =
     object : Comparator<FileEntry> {
         override fun compare(a: FileEntry, b: FileEntry): Int {

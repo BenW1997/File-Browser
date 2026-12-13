@@ -64,7 +64,6 @@ class AppViewModel(
 
     fun enterLimitedMode() {
         _limitedMode.value = true
-        refreshNavItems()
         val reset: (PaneUiState) -> PaneUiState = { pane ->
             pane.copy(stack = emptyList(), index = 0, currentUri = null, entries = emptyList(), selectedUris = emptySet(), isMultiSelect = false)
         }
@@ -77,7 +76,6 @@ class AppViewModel(
         if (current.none { it.uri == uri }) {
             current.add(PaneNode(uri, name))
             _pickedRoots.value = current
-            refreshNavItems()
             val raw = current.joinToString("\u001E") { "${it.name}\u001F${it.uri}" }
             prefs.edit().putString("picked_root_names", raw).apply()
         }
@@ -141,29 +139,6 @@ class AppViewModel(
 
     private val activeJobs = mutableMapOf<String, Job>()
 
-    private val _navItems = MutableStateFlow(buildNavItems())
-    val navItems: StateFlow<List<NavLocation>> = _navItems.asStateFlow()
-
-    private val _activeNav = MutableStateFlow<NavLocation?>(null)
-    val activeNav: StateFlow<NavLocation?> = _activeNav.asStateFlow()
-
-    private fun buildNavItems(): List<NavLocation> {
-        val analyzer = NavLocation.Analyzer("Analyzer", internalRoot)
-        return if (_limitedMode.value) {
-            val roots: List<NavLocation> = _pickedRoots.value.map { NavLocation.Folder(it.name, it.uri) }
-            roots + analyzer
-        } else {
-            listOf(
-                NavLocation.Storage("Internal", internalRoot),
-                NavLocation.Folder("Downloads", "$internalRoot/Download"),
-                NavLocation.Folder("Photos", "$internalRoot/DCIM"),
-                analyzer
-            )
-        }
-    }
-
-    private fun refreshNavItems() { _navItems.value = buildNavItems() }
-
     init {
         restoreState()
         observeTrash()
@@ -198,12 +173,8 @@ class AppViewModel(
         updatePane(pane) { it.copy(filterQuery = query) }
     }
 
-    fun handleNavLocation(pane: PaneId, loc: NavLocation) {
-        _activeNav.value = loc
-        when (loc) {
-            is NavLocation.Analyzer -> runAnalyzer(pane, _panes.value[pane]?.currentUri ?: internalRoot)
-            else -> navigateTo(pane, loc.uri, loc.name)
-        }
+    fun openAnalyzer(pane: PaneId) {
+        runAnalyzer(pane, _panes.value[pane]?.currentUri ?: internalRoot)
     }
 
     fun navigateTo(pane: PaneId, uri: String, name: String) {
