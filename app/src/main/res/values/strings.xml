@@ -71,7 +71,6 @@
     <string name="clear_selection">Clear selection</string>
     <string name="folder_empty">This folder is empty</string>
     <string name="no_matches">No matches</string>
-    <string name="kind_folder">Folder</string>
     <string name="copy_to_other_pane">Copy to other pane</string>
     <string name="move_to_other_pane">Move to other pane</string>
     <string name="zip_selection">Zip selection</string>
@@ -111,4 +110,42 @@
         <item quantity="one">Moved %1$d item</item>
         <item quantity="other">Moved %1$d items</item>
     </plurals>
+    <!-- Trash (recoverable delete) -->
+    <string name="trash">Trash</string>
+    <string name="trash_empty">Trash is empty</string>
+    <string name="empty_trash">Empty trash</string>
+    <string name="empty_trash_confirm">Permanently delete all items in the Trash?</string>
+    <string name="restore">Restore</string>
+    <string name="delete_forever">Delete forever</string>
+    <string name="trash_cleared">Trash emptied</string>
+    <string name="restored">Restored</string>
+    <string name="moved_to_trash_note">Items are moved to Trash and can be restored from the Trash screen.</string>
+    <string name="saf_permanent_warning">Items from SAF folders are permanently deleted and cannot be restored.</string>
+    <plurals name="permanently_deleted">
+        <item quantity="one">Permanently deleted %1$d item</item>
+        <item quantity="other">Permanently deleted %1$d items</item>
+    </plurals>
+
+    <!-- Search options -->
+    <string name="search_recursive">All subfolders</string>
+    <string name="search_regex">Regex</string>
+    <string name="no_search_results">No search results</string>
+
+    <!-- Share / zip / inspector -->
+    <string name="share">Share</string>
+    <string name="no_app_to_share">No app can handle this file</string>
+    <string name="zip_action">Zip</string>
+    <string name="zip_name_label">Archive name</string>
+    <string name="loading_slow_hint">Large files may take a while</string>
+
+    <!-- Folder row counts -->
+    <plurals name="count_folders">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
+    <plurals name="count_items">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <string name="row_empty">Empty</string>
 </resources>

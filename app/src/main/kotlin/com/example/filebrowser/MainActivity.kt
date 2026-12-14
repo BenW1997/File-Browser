@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Search
@@ -141,6 +142,10 @@ private fun MainContent(appViewModel: AppViewModel) {
     val canHandleBack by appViewModel.canHandleBack.collectAsState()
     val theme by appViewModel.theme.collectAsState()
     val forceSinglePane by appViewModel.forceSinglePane.collectAsState()
+    val trashVisible by appViewModel.trashVisible.collectAsState()
+    val trashItems by appViewModel.trashItems.collectAsState()
+    val zipDialogVisible by appViewModel.zipDialogVisible.collectAsState()
+    val zipName by appViewModel.zipName.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(message) {
@@ -168,6 +173,23 @@ private fun MainContent(appViewModel: AppViewModel) {
             context.startActivity(intent)
         } catch (e: ActivityNotFoundException) {
             appViewModel.showMessage(context.getString(R.string.no_app_to_open))
+        }
+    }
+
+    val onShare: (FileEntry) -> Unit = { entry ->
+        val uri = if (entry.uri.startsWith("content://")) {
+            Uri.parse(entry.uri)
+        } else {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(entry.uri.removePrefix("file://")))
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            setDataAndType(uri, entry.mimeType)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            appViewModel.showMessage(context.getString(R.string.no_app_to_share))
         }
     }
 
@@ -299,6 +321,9 @@ private fun MainContent(appViewModel: AppViewModel) {
                         contentDescription = if (theme) stringResource(R.string.theme_dark) else stringResource(R.string.theme_light)
                     )
                 }
+                IconButton(onClick = { appViewModel.openTrash() }) {
+                    Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.trash))
+                }
                 if (LocalConfiguration.current.screenWidthDp >= 600) {
                     IconButton(onClick = { appViewModel.togglePaneMode() }) {
                         Icon(
@@ -311,6 +336,26 @@ private fun MainContent(appViewModel: AppViewModel) {
                 }
             }
         )
+        if (searchOpen) {
+            val searchState = panes[activePane]?.searchState
+            if (searchState != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = searchState.recursive,
+                        onClick = { appViewModel.setSearchOptions(activePane, searchState.regex, !searchState.recursive) },
+                        label = { Text(stringResource(R.string.search_recursive)) }
+                    )
+                    FilterChip(
+                        selected = searchState.regex,
+                        onClick = { appViewModel.setSearchOptions(activePane, !searchState.regex, searchState.recursive) },
+                        label = { Text(stringResource(R.string.search_regex)) }
+                    )
+                }
+            }
+        }
         BoxWithConstraints(modifier = Modifier.fillMaxSize().weight(1f)) {
             val isCompact = maxWidth < 600.dp
             val showDualPane = maxWidth >= 600.dp && !forceSinglePane
@@ -318,22 +363,29 @@ private fun MainContent(appViewModel: AppViewModel) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Row(modifier = Modifier.fillMaxSize()) {
                         if (showDualPane) {
-                            PaneView(PaneId.A, appViewModel, showDualPane, onOpenExternal, onAddFolder, onRetry = { appViewModel.retryPane(PaneId.A) }, modifier = Modifier.weight(1f))
+                            PaneView(PaneId.A, appViewModel, showDualPane, onOpenExternal, onAddFolder, onShare, onRetry = { appViewModel.retryPane(PaneId.A) }, modifier = Modifier.weight(1f))
                             Spacer(
                                 Modifier
                                     .width(1.dp)
                                     .fillMaxHeight()
                                     .background(MaterialTheme.colorScheme.outlineVariant)
                             )
-                            PaneView(PaneId.B, appViewModel, showDualPane, onOpenExternal, onAddFolder, onRetry = { appViewModel.retryPane(PaneId.B) }, modifier = Modifier.weight(1f))
+                            PaneView(PaneId.B, appViewModel, showDualPane, onOpenExternal, onAddFolder, onShare, onRetry = { appViewModel.retryPane(PaneId.B) }, modifier = Modifier.weight(1f))
                         } else {
-                            PaneView(activePane, appViewModel, showDualPane, onOpenExternal, onAddFolder, onRetry = { appViewModel.retryPane(activePane) }, modifier = Modifier.weight(1f))
+                            PaneView(activePane, appViewModel, showDualPane, onOpenExternal, onAddFolder, onShare, onRetry = { appViewModel.retryPane(activePane) }, modifier = Modifier.weight(1f))
                         }
                     }
 
                     if (inspector !is InspectorState.Idle) {
+                        val inspectorEntry = (inspector as? InspectorState.Loaded)?.entry
                         if (isCompact) {
-                            InspectorSheet(state = inspector, onDismiss = { appViewModel.dismissInspector() })
+                            InspectorSheet(
+                                state = inspector,
+                                onDismiss = { appViewModel.dismissInspector() },
+                                onRename = { inspectorEntry?.let { appViewModel.startRename(it) } },
+                                onDelete = { inspectorEntry?.let { appViewModel.confirmDelete(listOf(it)) } },
+                                onShare = { inspectorEntry?.let(onShare) }
+                            )
                         } else {
                             Box(
                                 modifier = Modifier
@@ -344,6 +396,9 @@ private fun MainContent(appViewModel: AppViewModel) {
                             InspectorView(
                                 state = inspector,
                                 onDismiss = { appViewModel.dismissInspector() },
+                                onRename = { inspectorEntry?.let { appViewModel.startRename(it) } },
+                                onDelete = { inspectorEntry?.let { appViewModel.confirmDelete(listOf(it)) } },
+                                onShare = { inspectorEntry?.let(onShare) },
                                 modifier = Modifier.align(Alignment.CenterEnd)
                             )
                         }
@@ -355,6 +410,16 @@ private fun MainContent(appViewModel: AppViewModel) {
 
                     analyzer?.let { state ->
                         AnalyzerSheet(state, onDismiss = { appViewModel.dismissAnalyzer() }, onRetry = { appViewModel.runAnalyzer(activePane, state.dirUri) })
+                    }
+
+                    if (trashVisible) {
+                        TrashSheet(
+                            items = trashItems,
+                            onDismiss = { appViewModel.dismissTrash() },
+                            onRestore = { appViewModel.restoreTrashItem(it) },
+                            onDeleteForever = { appViewModel.deleteForever(it) },
+                            onEmptyTrash = { appViewModel.emptyTrash() }
+                        )
                     }
 
                     opProgress?.let { progress ->
@@ -417,7 +482,11 @@ private fun MainContent(appViewModel: AppViewModel) {
                 Column {
                     Text("${shown.joinToString()}$suffix", style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
-                    Text(stringResource(R.string.cannot_be_undone), color = MaterialTheme.colorScheme.error)
+                    if (pendingDeleteEntries.any { !it.uri.startsWith("file://") }) {
+                        Text(stringResource(R.string.saf_permanent_warning), color = MaterialTheme.colorScheme.error)
+                    } else {
+                        Text(stringResource(R.string.moved_to_trash_note), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             },
             confirmButton = {
@@ -469,6 +538,27 @@ private fun MainContent(appViewModel: AppViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { appViewModel.dismissCreate() }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
+    }
+
+    if (zipDialogVisible) {
+        AlertDialog(
+            onDismissRequest = { appViewModel.dismissZip() },
+            title = { Text(stringResource(R.string.zip_selection)) },
+            text = {
+                OutlinedTextField(
+                    value = zipName,
+                    onValueChange = { appViewModel.onZipTextChange(it) },
+                    label = { Text(stringResource(R.string.zip_name_label)) },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { appViewModel.executeZip(activePane) }) { Text(stringResource(R.string.zip_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { appViewModel.dismissZip() }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }

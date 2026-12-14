@@ -1,5 +1,6 @@
 package com.example.filebrowser.data.ops
 
+import android.net.Uri
 import com.example.filebrowser.data.storage.*
 import com.example.filebrowser.domain.model.*
 import kotlinx.coroutines.Dispatchers
@@ -7,8 +8,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -16,6 +19,11 @@ import java.util.zip.ZipOutputStream
 data class RenamePlan(
     val originalUri: String,
     val newName: String
+)
+
+data class TrashMoveOutcome(
+    val moved: List<TrashItem>,
+    val errors: List<String>
 )
 
 /**
@@ -34,6 +42,9 @@ class FileOps(
 
     private fun join(parent: String, name: String): String =
         if (parent.endsWith("/")) "$parent$name" else "$parent/$name"
+
+    private val trashRootParent = "file:///storage/emulated/0"
+    private val trashRoot = join(trashRootParent, ".filebrowser_trash")
 
     suspend fun copyOrMove(
         entries: List<FileEntry>,
@@ -100,13 +111,17 @@ class FileOps(
         }
     }
 
-    suspend fun zip(entries: List<FileEntry>, destParentUri: String): Flow<OpProgress> = flow {
+    suspend fun zip(entries: List<FileEntry>, destParentUri: String, baseName: String? = null): Flow<OpProgress> = flow {
         val destProvider = getProvider(destParentUri) ?: throw IOException("No provider for $destParentUri")
         val timestamp = System.currentTimeMillis()
-        var archiveName = "Archive_${timestamp}.zip"
+        var archiveName = if (baseName != null) {
+            val cleaned = baseName.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim()
+                .ifEmpty { "Archive_$timestamp" }
+            if (cleaned.endsWith(".zip")) cleaned else "$cleaned.zip"
+        } else "Archive_${timestamp}.zip"
         var suffix = 1
         while (destProvider.exists(join(destParentUri, archiveName))) {
-            archiveName = "Archive_${timestamp}_$suffix.zip"
+            archiveName = archiveName.removeSuffix(".zip") + "_$suffix.zip"
             suffix++
         }
         val items = mutableListOf<ZipItem>()
@@ -202,25 +217,110 @@ class FileOps(
         emit(OpProgress(computeHash(uri, algo), 1f, 0L, 0L))
     }.flowOn(Dispatchers.IO)
 
-    suspend fun search(uri: String, query: String, regex: Boolean, recursive: Boolean): Flow<OpProgress> = flow {
-        val provider = getProvider(uri) ?: throw IOException("No provider for $uri")
-        val regexObj = if (regex) Regex(query, RegexOption.IGNORE_CASE) else null
-        var matches = 0
-        suspend fun walk(dirUri: String) {
-            val children = runCatching { provider.list(dirUri) }.getOrNull() ?: return
-            for (item in children) {
-                val hit = if (regexObj != null) regexObj.containsMatchIn(item.name)
-                else item.name.contains(query, ignoreCase = true)
-                if (hit) {
-                    matches++
-                    emit(OpProgress(item.name, -1f, matches.toLong(), -1L))
+    /** Recursive/regex name search. Returns matching entries (URIs intact, so results are navigable). */
+    suspend fun searchEntries(uri: String, query: String, regex: Boolean, recursive: Boolean): List<FileEntry> =
+        withContext(Dispatchers.IO) {
+            val provider = getProvider(uri) ?: return@withContext emptyList()
+            val regexObj = if (regex) runCatching { Regex(query, RegexOption.IGNORE_CASE) }.getOrNull() else null
+            if (regex && regexObj == null) return@withContext emptyList()
+            val matches = mutableListOf<FileEntry>()
+            suspend fun walk(dirUri: String) {
+                val children = runCatching { provider.list(dirUri) }.getOrNull() ?: return
+                for (item in children) {
+                    val hit = if (regexObj != null) regexObj.containsMatchIn(item.name)
+                    else item.name.contains(query, ignoreCase = true)
+                    if (hit) matches.add(item)
+                    if (recursive && item.isDirectory) walk(item.uri)
                 }
-                if (recursive && item.isDirectory) walk(item.uri)
+            }
+            walk(uri)
+            matches
+        }
+
+    /**
+     * Move entries into `.filebrowser_trash` on internal storage. Same-volume items are
+     * renamed (atomic, no data copy); anything else is copied then deleted. SAF (`content://`)
+     * entries are not supported here — callers delete those permanently.
+     */
+    suspend fun moveToTrash(entries: List<FileEntry>): TrashMoveOutcome {
+        val local = providers.values.firstOrNull { it is LocalProvider }
+            ?: return TrashMoveOutcome(emptyList(), listOf("No local provider available"))
+        runCatching { local.createDirectory(trashRootParent, ".filebrowser_trash") }
+        val moved = mutableListOf<TrashItem>()
+        val errors = mutableListOf<String>()
+        for (entry in entries) {
+            try {
+                val timestamp = System.currentTimeMillis()
+                var targetName = "${timestamp}_${entry.name}"
+                var suffix = 1
+                while (local.exists(join(trashRoot, targetName))) {
+                    targetName = "${timestamp}_${suffix}_${entry.name}"
+                    suffix++
+                }
+                val targetUri = join(trashRoot, targetName)
+                val srcFile = File(Uri.parse(entry.uri).path ?: throw IOException("Not a file URI: ${entry.uri}"))
+                val sameVolume = entry.uri.startsWith("$trashRootParent/")
+                if (sameVolume && srcFile.renameTo(File(Uri.parse(targetUri).path!!))) {
+                    moved += trashItem(entry, targetUri, timestamp)
+                } else {
+                    copyTree(local, entry.copy(name = targetName), trashRoot, true, local)
+                    moved += trashItem(entry, targetUri, timestamp)
+                }
+            } catch (e: Exception) {
+                errors.add("${entry.name}: ${e.message}")
             }
         }
-        walk(uri)
-        emit(OpProgress("Found $matches matches", 1f, matches.toLong(), matches.toLong()))
-    }.flowOn(Dispatchers.IO)
+        return TrashMoveOutcome(moved, errors)
+    }
+
+    private fun trashItem(entry: FileEntry, trashUri: String, timestamp: Long) = TrashItem(
+        id = UUID.randomUUID().toString(),
+        originalUri = entry.uri,
+        trashUri = trashUri,
+        name = entry.name,
+        sizeBytes = entry.sizeBytes,
+        timestamp = timestamp,
+        isDirectory = entry.isDirectory,
+    )
+
+    /** Move a trashed item back to its original parent folder. */
+    suspend fun restoreFromTrash(item: TrashItem): StorageResult<Unit> {
+        val local = providers.values.firstOrNull { it is LocalProvider }
+            ?: return StorageResult.Err("No local provider available")
+        val parentUri = local.parentOf(item.originalUri)
+            ?: return StorageResult.Err("The original folder no longer exists")
+        val dest = File(Uri.parse(parentUri).path!!, item.name)
+        if (dest.exists()) return StorageResult.Err("'${item.name}' already exists at the original location")
+        val srcFile = File(Uri.parse(item.trashUri).path ?: return StorageResult.Err("Invalid trash location: ${item.trashUri}"))
+        if (srcFile.renameTo(dest)) return StorageResult.Ok(Unit)
+        return try {
+            val fromTrash = FileEntry(
+                uri = item.trashUri,
+                name = item.name,
+                isDirectory = item.isDirectory,
+                sizeBytes = item.sizeBytes,
+                modifiedMillis = item.timestamp,
+                mimeType = Mimes.guess(item.name, item.isDirectory),
+            )
+            copyTree(local, fromTrash, parentUri, true, local)
+            StorageResult.Ok(Unit)
+        } catch (e: Exception) {
+            StorageResult.Err("Restore failed: ${e.message}", e)
+        }
+    }
+
+    /** Permanently delete a trashed item's files. */
+    suspend fun deleteFromTrash(item: TrashItem): StorageResult<Unit> {
+        val local = providers.values.firstOrNull { it is LocalProvider }
+            ?: return StorageResult.Err("No local provider available")
+        if (!local.exists(item.trashUri)) return StorageResult.Ok(Unit)
+        return try {
+            deleteTree(local, item.trashUri)
+            StorageResult.Ok(Unit)
+        } catch (e: Exception) {
+            StorageResult.Err("Delete failed: ${e.message}", e)
+        }
+    }
 
     private suspend fun directorySize(provider: StorageProvider, uri: String): Long {
         val children = runCatching { provider.list(uri) }.getOrNull() ?: return 0L

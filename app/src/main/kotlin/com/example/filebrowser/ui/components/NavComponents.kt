@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -69,6 +70,7 @@ fun PaneView(
     isDualPane: Boolean,
     onOpenExternal: (FileEntry) -> Unit,
     onAddFolder: (PaneId) -> Unit,
+    onShare: (FileEntry) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -81,11 +83,23 @@ fun PaneView(
         ?: state.currentUri?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
         ?: stringResource(R.string.root)
     val limitedMode by appViewModel.limitedMode.collectAsState()
-    val visibleEntries = remember(state.entries, state.sort, state.filterQuery) {
-        val query = state.filterQuery.trim().lowercase()
-        state.entries
-            .filter { query.isEmpty() || it.name.lowercase().contains(query) }
-            .sortedWith(entryComparator(state.sort))
+    val searchResults = state.searchResults
+    val visibleEntries = remember(state.entries, searchResults, state.sort, state.filterQuery, state.searchState) {
+        val query = state.filterQuery.trim()
+        val regexObj = if (state.searchState.regex && query.isNotEmpty()) {
+            runCatching { Regex(query, RegexOption.IGNORE_CASE) }.getOrNull()
+        } else {
+            null
+        }
+        val base = searchResults ?: state.entries
+        val filtered = if (searchResults != null) {
+            base
+        } else {
+            base.filter {
+                query.isEmpty() || (regexObj?.containsMatchIn(it.name) ?: it.name.contains(query, ignoreCase = true))
+            }
+        }
+        filtered.sortedWith(entryComparator(state.sort))
     }
 
     val listState = rememberLazyListState()
@@ -131,24 +145,25 @@ fun PaneView(
                     }
                 }
                 if (state.isMultiSelect) {
+                    val sourceEntries = state.searchResults ?: state.entries
                     SelectionToolbar(
                         count = state.selectedUris.size,
                         canCrossPane = isDualPane && otherUri != null,
-                        canExtract = state.entries.count { state.selectedUris.contains(it.uri) && it.isZip } == 1,
+                        canExtract = sourceEntries.count { state.selectedUris.contains(it.uri) && it.isZip } == 1,
                         canRename = state.selectedUris.size == 1,
                         onCopy = { if (otherUri != null) appViewModel.copySelected(paneId, otherUri) },
                         onMove = { if (otherUri != null) appViewModel.moveSelected(paneId, otherUri) },
-                        onZip = { appViewModel.zipSelected(paneId) },
+                        onZip = { appViewModel.showZipDialog() },
                         onExtract = {
-                            val zip = state.entries.firstOrNull { state.selectedUris.contains(it.uri) && it.isZip }
+                            val zip = sourceEntries.firstOrNull { state.selectedUris.contains(it.uri) && it.isZip }
                             if (zip != null) appViewModel.extractZip(paneId, zip.uri)
                         },
                         onRename = {
-                            val first = state.entries.firstOrNull { state.selectedUris.contains(it.uri) }
+                            val first = sourceEntries.firstOrNull { state.selectedUris.contains(it.uri) }
                             if (first != null) appViewModel.startRename(first)
                         },
                         onDelete = {
-                            val entries = state.entries.filter { state.selectedUris.contains(it.uri) }
+                            val entries = sourceEntries.filter { state.selectedUris.contains(it.uri) }
                             appViewModel.confirmDelete(entries)
                         },
                         onSelectAll = { appViewModel.selectAll(paneId) }
@@ -190,16 +205,13 @@ fun PaneView(
                     }
                 }
             }
-            state.entries.isEmpty() -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(R.string.folder_empty),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp)
-                )
-            }
             visibleEntries.isEmpty() -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = stringResource(R.string.no_matches),
+                    text = when {
+                        searchResults != null -> stringResource(R.string.no_search_results)
+                        state.entries.isEmpty() -> stringResource(R.string.folder_empty)
+                        else -> stringResource(R.string.no_matches)
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp)
                 )
@@ -223,12 +235,23 @@ fun PaneView(
                         onLongClick = { appViewModel.toggleSelect(paneId, entry.uri) },
                         onInfo = { appViewModel.showInspector(entry) },
                         onRename = { appViewModel.startRename(entry) },
-                        onDelete = { appViewModel.confirmDelete(listOf(entry)) }
+                        onShare = { onShare(entry) },
+                        onDelete = { appViewModel.confirmDelete(listOf(entry)) },
+                        folderCounts = state.folderCounts[entry.uri]
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun folderCountText(counts: FolderCounts?): String {
+    if (counts == null) return ""
+    val parts = mutableListOf<String>()
+    if (counts.folders > 0) parts.add(pluralStringResource(R.plurals.count_folders, counts.folders, counts.folders))
+    if (counts.items > 0) parts.add(pluralStringResource(R.plurals.count_items, counts.items, counts.items))
+    return if (parts.isEmpty()) stringResource(R.string.row_empty) else parts.joinToString(" · ")
 }
 
 @Composable
@@ -239,12 +262,16 @@ private fun EntryRow(
     onLongClick: () -> Unit,
     onInfo: () -> Unit,
     onRename: () -> Unit,
-    onDelete: () -> Unit
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+    folderCounts: FolderCounts?
 ) {
-    val date = formatDateTime(entry.modifiedMillis)
-    val secondary = if (entry.isDirectory) stringResource(R.string.kind_folder)
-        else if (date == "—") formatBytes(entry.sizeBytes)
-        else "${formatBytes(entry.sizeBytes)} · $date"
+    val secondary = if (entry.isDirectory) {
+        folderCountText(folderCounts)
+    } else {
+        val date = formatDateTime(entry.modifiedMillis)
+        if (date == "—") formatBytes(entry.sizeBytes) else "${formatBytes(entry.sizeBytes)} · $date"
+    }
     var showMenu by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
@@ -282,6 +309,10 @@ private fun EntryRow(
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.rename)) },
                         onClick = { onRename(); showMenu = false }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.share)) },
+                        onClick = { onShare(); showMenu = false }
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.delete)) },
@@ -392,7 +423,7 @@ fun ViewerOverlay(
                     contentScale = ContentScale.Fit
                 )
                 Row(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { appViewModel.setViewerZoom(state.zoom - 0.25f) }) {

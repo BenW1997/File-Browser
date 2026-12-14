@@ -3,7 +3,6 @@ package com.example.filebrowser.ui
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -13,6 +12,10 @@ import com.example.filebrowser.data.storage.*
 import com.example.filebrowser.domain.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -20,7 +23,6 @@ import kotlinx.coroutines.withContext
 
 class AppViewModel(
     private val appContext: Context,
-    private val savedStateHandle: SavedStateHandle,
     private val fileOps: FileOps,
     private val local: LocalProvider,
     private val saf: SafProvider,
@@ -121,7 +123,12 @@ class AppViewModel(
     private val _createName = MutableStateFlow("")
     val createName: StateFlow<String> = _createName.asStateFlow()
 
-    private val _theme = MutableStateFlow(false)
+    private val _zipDialogVisible = MutableStateFlow(false)
+    val zipDialogVisible: StateFlow<Boolean> = _zipDialogVisible.asStateFlow()
+    private val _zipName = MutableStateFlow("")
+    val zipName: StateFlow<String> = _zipName.asStateFlow()
+
+    private val _theme = MutableStateFlow(prefs.getBoolean("theme_dark", false))
     val theme: StateFlow<Boolean> = _theme.asStateFlow()
 
     private val _forceSinglePane = MutableStateFlow(prefs.getBoolean("force_single_pane", false))
@@ -130,17 +137,14 @@ class AppViewModel(
     private val _permissions = MutableStateFlow(false)
     val permissions: StateFlow<Boolean> = _permissions.asStateFlow()
 
-    private val _bookmarks = MutableStateFlow<List<String>>(emptyList())
-    val bookmarks: StateFlow<List<String>> = _bookmarks.asStateFlow()
-    private val _recent = MutableStateFlow<List<String>>(emptyList())
-    val recent: StateFlow<List<String>> = _recent.asStateFlow()
     private val _trashItems = MutableStateFlow<List<TrashItem>>(emptyList())
     val trashItems: StateFlow<List<TrashItem>> = _trashItems.asStateFlow()
 
     private val activeJobs = mutableMapOf<String, Job>()
+    private val folderCountJobs = mutableMapOf<PaneId, Job>()
 
     init {
-        restoreState()
+        restoreUiState()
         observeTrash()
         // Load the initial panes so the app does not render "folder is empty" on first open.
         viewModelScope.launch(Dispatchers.IO) {
@@ -148,11 +152,53 @@ class AppViewModel(
         }
     }
 
-    private fun restoreState() {
-        _bookmarks.value = savedStateHandle.get<List<String>>("bookmarks") ?: emptyList()
-        _recent.value = savedStateHandle.get<List<String>>("recent") ?: emptyList()
-        _theme.value = savedStateHandle.get<Boolean>("theme") ?: false
-        _permissions.value = savedStateHandle.get<Boolean>("permissions") ?: false
+    private fun restoreUiState() {
+        _activePane.value = if (prefs.getString("active_pane", "A") == "B") PaneId.B else PaneId.A
+        val a = readPaneState(PaneId.A) ?: initialState(internalRoot)
+        val b = readPaneState(PaneId.B) ?: initialState(internalRoot)
+        _panes.value = mapOf(PaneId.A to a, PaneId.B to b)
+    }
+
+    private fun paneKey(pane: PaneId) = "pane_${pane.name}"
+
+    private fun readPaneState(pane: PaneId): PaneUiState? {
+        val raw = prefs.getString(paneKey(pane), null) ?: return null
+        val parts = raw.split('\u001F')
+        if (parts.size != 5) return null
+        val stack = parts[0].split('\u001E').mapNotNull { node ->
+            val np = node.split('\u001F')
+            if (np.size == 2) PaneNode(uri = np[1], name = np[0]) else null
+        }
+        if (stack.isEmpty()) return null
+        val fields = SortField.values()
+        val orders = SortOrder.values()
+        val fieldIdx = parts[3].toIntOrNull() ?: 0
+        val orderIdx = parts[4].toIntOrNull() ?: 0
+        return PaneUiState(
+            stack = stack,
+            index = (parts[1].toIntOrNull() ?: 0).coerceIn(0, stack.lastIndex),
+            currentUri = parts[2].ifEmpty { null },
+            entries = emptyList(),
+            sort = SortSpec(
+                field = if (fieldIdx in fields.indices) fields[fieldIdx] else SortField.NAME,
+                order = if (orderIdx in orders.indices) orders[orderIdx] else SortOrder.ASC,
+            ),
+        )
+    }
+
+    private fun persistUiState() {
+        _panes.value.forEach { (pane, state) ->
+            val stackRaw = state.stack.joinToString("\u001E") { "${it.name}\u001F${it.uri}" }
+            val raw = listOf(
+                stackRaw,
+                state.index.toString(),
+                state.currentUri ?: "",
+                state.sort.field.ordinal.toString(),
+                state.sort.order.ordinal.toString(),
+            ).joinToString("\u001F")
+            prefs.edit().putString(paneKey(pane), raw).apply()
+        }
+        prefs.edit().putString("active_pane", _activePane.value.name).apply()
     }
 
     private fun observeTrash() {
@@ -163,14 +209,43 @@ class AppViewModel(
 
     // ----- Navigation -----
 
-    fun setActivePane(pane: PaneId) { _activePane.value = pane }
+    fun setActivePane(pane: PaneId) {
+        _activePane.value = pane
+        persistUiState()
+    }
 
     fun setSort(pane: PaneId, field: SortField, order: SortOrder) {
         updatePane(pane) { it.copy(sort = it.sort.copy(field = field, order = order)) }
+        persistUiState()
     }
 
     fun setFilterQuery(pane: PaneId, query: String) {
         updatePane(pane) { it.copy(filterQuery = query) }
+        refreshSearch(pane)
+    }
+
+    fun setSearchOptions(pane: PaneId, regex: Boolean, recursive: Boolean) {
+        updatePane(pane) { it.copy(searchState = it.searchState.copy(regex = regex, recursive = recursive, isActive = recursive)) }
+        refreshSearch(pane)
+    }
+
+    private val searchJobs = mutableMapOf<PaneId, Job>()
+
+    /** Debounced recursive search; plain (non-recursive) filtering stays in the UI layer. */
+    private fun refreshSearch(pane: PaneId) {
+        searchJobs[pane]?.cancel()
+        val state = _panes.value[pane] ?: return
+        val uri = state.currentUri
+        val query = state.filterQuery.trim()
+        if (uri == null || !state.searchState.recursive || query.isEmpty()) {
+            updatePane(pane) { it.copy(searchResults = null) }
+            return
+        }
+        searchJobs[pane] = viewModelScope.launch(Dispatchers.IO) {
+            delay(250)
+            val results = fileOps.searchEntries(uri, query, state.searchState.regex, true)
+            if (coroutineContext.isActive) updatePane(pane) { it.copy(searchResults = results) }
+        }
     }
 
     fun openAnalyzer(pane: PaneId) {
@@ -178,6 +253,7 @@ class AppViewModel(
     }
 
     fun navigateTo(pane: PaneId, uri: String, name: String) {
+        searchJobs[pane]?.cancel()
         viewModelScope.launch(Dispatchers.IO) {
             val state = _panes.value[pane] ?: return@launch
             val newNode = PaneNode(uri, name)
@@ -190,9 +266,12 @@ class AppViewModel(
                     isLoading = true,
                     error = null,
                     selectedUris = emptySet(),
-                    isMultiSelect = false
+                    isMultiSelect = false,
+                    filterQuery = "",
+                    searchResults = null
                 )
             }
+            persistUiState()
             fetchEntries(pane, uri)
         }
     }
@@ -200,8 +279,10 @@ class AppViewModel(
     fun goBack(pane: PaneId) {
         val state = _panes.value[pane] ?: return
         if (state.index > 0) {
+            searchJobs[pane]?.cancel()
             val prev = state.stack[state.index - 1]
-            updatePane(pane) { it.copy(index = state.index - 1, currentUri = prev.uri) }
+            updatePane(pane) { it.copy(index = state.index - 1, currentUri = prev.uri, filterQuery = "", searchResults = null) }
+            persistUiState()
             viewModelScope.launch(Dispatchers.IO) { fetchEntries(pane, prev.uri) }
         }
     }
@@ -209,8 +290,10 @@ class AppViewModel(
     fun goForward(pane: PaneId) {
         val state = _panes.value[pane] ?: return
         if (state.index < state.stack.lastIndex) {
+            searchJobs[pane]?.cancel()
             val next = state.stack[state.index + 1]
-            updatePane(pane) { it.copy(index = state.index + 1, currentUri = next.uri) }
+            updatePane(pane) { it.copy(index = state.index + 1, currentUri = next.uri, filterQuery = "", searchResults = null) }
+            persistUiState()
             viewModelScope.launch(Dispatchers.IO) { fetchEntries(pane, next.uri) }
         }
     }
@@ -241,12 +324,36 @@ class AppViewModel(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private suspend fun fetchEntries(pane: PaneId, uri: String) {
-        updatePane(pane) { it.copy(isLoading = true, error = null) }
+        folderCountJobs[pane]?.cancel()
+        updatePane(pane) { it.copy(isLoading = true, error = null, folderCounts = emptyMap()) }
         try {
             val entries = browseProvider(uri)?.list(uri) ?: emptyList()
             updatePane(pane) { it.copy(entries = entries, isLoading = false, currentUri = uri) }
+            refreshFolderCounts(pane, entries)
         } catch (e: Exception) {
             updatePane(pane) { it.copy(isLoading = false, error = e.localizedMessage) }
+        }
+    }
+
+    /** Counts children of each folder row asynchronously; rows fill in as counts arrive. */
+    private fun refreshFolderCounts(pane: PaneId, entries: List<FileEntry>) {
+        folderCountJobs[pane]?.cancel()
+        val dirs = entries.filter { it.isDirectory }
+        if (dirs.isEmpty()) return
+        folderCountJobs[pane] = viewModelScope.launch(Dispatchers.IO) {
+            coroutineScope {
+                dirs.map { dir ->
+                    async {
+                        val children = runCatching { browseProvider(dir.uri)?.list(dir.uri) }.getOrNull()
+                        if (children != null) {
+                            val folders = children.count { it.isDirectory }
+                            updatePane(pane) {
+                                it.copy(folderCounts = it.folderCounts + (dir.uri to FolderCounts(folders, children.size - folders)))
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
         }
     }
 
@@ -266,7 +373,7 @@ class AppViewModel(
     }
 
     fun selectAll(pane: PaneId) {
-        updatePane(pane) { it.copy(selectedUris = it.entries.map { e -> e.uri }.toSet(), isMultiSelect = true) }
+        updatePane(pane) { it.copy(selectedUris = (it.searchResults ?: it.entries).map { e -> e.uri }.toSet(), isMultiSelect = true) }
     }
 
     fun clearSelection(pane: PaneId) {
@@ -296,7 +403,8 @@ class AppViewModel(
 
     private fun selectedEntries(pane: PaneId): List<FileEntry> {
         val state = _panes.value[pane] ?: return emptyList()
-        return state.entries.filter { state.selectedUris.contains(it.uri) }
+        val source = state.searchResults ?: state.entries
+        return source.filter { state.selectedUris.contains(it.uri) }
     }
 
     fun copySelected(pane: PaneId, destUri: String) {
@@ -319,15 +427,30 @@ class AppViewModel(
         }
     }
 
-    fun zipSelected(pane: PaneId) {
+    fun zipSelected(pane: PaneId, baseName: String? = null) {
         val selected = selectedEntries(pane)
         if (selected.isEmpty()) return
         val dest = _panes.value[pane]?.currentUri ?: return
         launchFileOp("zip") {
-            fileOps.zip(selected, dest).collect { _opProgress.value = it }
+            fileOps.zip(selected, dest, baseName).collect { _opProgress.value = it }
             _message.value = appContext.getString(R.string.archive_created)
             fetchEntries(pane, dest)
         }
+    }
+
+    fun showZipDialog() {
+        _zipName.value = ""
+        _zipDialogVisible.value = true
+    }
+
+    fun onZipTextChange(text: String) { _zipName.value = text }
+
+    fun dismissZip() { _zipDialogVisible.value = false }
+
+    fun executeZip(pane: PaneId) {
+        val name = _zipName.value.trim().ifEmpty { null }
+        _zipDialogVisible.value = false
+        zipSelected(pane, name)
     }
 
     fun extractZip(pane: PaneId, zipUri: String) {
@@ -403,15 +526,35 @@ class AppViewModel(
     }
 
     fun executeDelete(pane: PaneId) {
-        val uris = _pendingDeleteEntries.value.map { it.uri }
+        val entries = _pendingDeleteEntries.value
         val currentUri = _panes.value[pane]?.currentUri
-        launchFileOp("delete") {
-            val errors = uris.mapNotNull { uri -> browseProvider(uri)?.delete(uri)?.errorMessage }
-            if (errors.isNotEmpty()) _message.value = appContext.getString(R.string.deleted_with_errors, errors.joinToString())
-            if (currentUri != null) fetchEntries(pane, currentUri)
-        }
         _deleteConfirmVisible.value = false
         _pendingDeleteEntries.value = emptyList()
+        if (entries.isEmpty()) return
+        launchFileOp("delete") {
+            val localEntries = entries.filter { it.uri.startsWith("file://") }
+            val safEntries = entries.filter { !it.uri.startsWith("file://") }
+            val errors = mutableListOf<String>()
+            var trashed = 0
+            if (localEntries.isNotEmpty()) {
+                val outcome = fileOps.moveToTrash(localEntries)
+                trashRepo.addAll(outcome.moved)
+                trashed = outcome.moved.size
+                errors.addAll(outcome.errors)
+            }
+            safEntries.forEach { entry ->
+                val errMsg = browseProvider(entry.uri)?.delete(entry.uri)?.errorMessage
+                if (errMsg != null) errors.add(errMsg)
+            }
+            val inspected = (_inspector.value as? InspectorState.Loaded)?.entry
+            if (inspected != null && entries.any { it.uri == inspected.uri }) dismissInspector()
+            when {
+                errors.isNotEmpty() -> _message.value = appContext.getString(R.string.deleted_with_errors, errors.joinToString())
+                safEntries.isNotEmpty() -> _message.value = appContext.resources.getQuantityString(R.plurals.permanently_deleted, safEntries.size, safEntries.size)
+                trashed > 0 -> _message.value = appContext.resources.getQuantityString(R.plurals.moved_items, trashed, trashed)
+            }
+            if (currentUri != null) fetchEntries(pane, currentUri)
+        }
     }
 
     fun cancelDelete() {
@@ -527,11 +670,51 @@ class AppViewModel(
         _analyzer.value = null
     }
 
+    // ----- Trash -----
+
+    private val _trashVisible = MutableStateFlow(false)
+    val trashVisible: StateFlow<Boolean> = _trashVisible.asStateFlow()
+
+    fun openTrash() { _trashVisible.value = true }
+
+    fun dismissTrash() { _trashVisible.value = false }
+
+    fun restoreTrashItem(item: TrashItem) {
+        launchFileOp("restore") {
+            val errMsg = fileOps.restoreFromTrash(item).errorMessage
+            if (errMsg != null) {
+                _message.value = errMsg
+            } else {
+                trashRepo.remove(item.id)
+                _message.value = appContext.getString(R.string.restored)
+                val pane = _activePane.value
+                fetchEntries(pane, _panes.value[pane]?.currentUri ?: internalRoot)
+            }
+        }
+    }
+
+    fun deleteForever(item: TrashItem) {
+        launchFileOp("trash_delete") {
+            val errMsg = fileOps.deleteFromTrash(item).errorMessage
+            if (errMsg != null) _message.value = errMsg else trashRepo.remove(item.id)
+        }
+    }
+
+    fun emptyTrash() {
+        val items = _trashItems.value
+        if (items.isEmpty()) return
+        launchFileOp("trash_empty") {
+            items.forEach { fileOps.deleteFromTrash(it) }
+            trashRepo.clear()
+            _message.value = appContext.getString(R.string.trash_cleared)
+        }
+    }
+
     // ----- Misc -----
 
     fun toggleTheme() {
         _theme.value = !_theme.value
-        savedStateHandle["theme"] = _theme.value
+        prefs.edit().putBoolean("theme_dark", _theme.value).apply()
     }
 
     fun togglePaneMode() {
@@ -570,12 +753,12 @@ class AppViewModel(
         fun factory(app: Application): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                val trash = TrashRepository()
+                val prefs = app.getSharedPreferences("file_browser_prefs", Context.MODE_PRIVATE)
+                val trash = TrashRepository(prefs)
                 val local = LocalProvider()
                 val saf = SafProvider(app)
                 val ops = FileOps(mapOf("local" to local, "saf" to saf))
-                val prefs = app.getSharedPreferences("file_browser_prefs", Context.MODE_PRIVATE)
-                return AppViewModel(app, SavedStateHandle(), ops, local, saf, prefs, trash) as T
+                return AppViewModel(app, ops, local, saf, prefs, trash) as T
             }
         }
     }

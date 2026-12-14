@@ -26,6 +26,9 @@ import com.example.filebrowser.domain.model.InspectorState
 fun InspectorView(
     state: InspectorState,
     onDismiss: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -39,7 +42,7 @@ fun InspectorView(
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
     ) {
-        InspectorContent(state, onDismiss, Modifier.fillMaxSize())
+        InspectorContent(state, onDismiss, onRename, onDelete, onShare, Modifier.fillMaxSize())
     }
 }
 
@@ -47,14 +50,17 @@ fun InspectorView(
 @Composable
 fun InspectorSheet(
     state: InspectorState,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        InspectorContent(state, onDismiss, Modifier.fillMaxWidth())
+        InspectorContent(state, onDismiss, onRename, onDelete, onShare, Modifier.fillMaxWidth())
     }
 }
 
@@ -62,6 +68,9 @@ fun InspectorSheet(
 private fun InspectorContent(
     state: InspectorState,
     onDismiss: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -94,7 +103,16 @@ private fun InspectorContent(
             }
             is InspectorState.Loading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            stringResource(R.string.loading_slow_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
             is InspectorState.Error -> {
@@ -112,7 +130,10 @@ private fun InspectorContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     FileDetailItem(label = stringResource(R.string.name), value = state.entry.name)
-                    FileDetailItem(label = stringResource(R.string.path), value = state.entry.uri)
+                    FileDetailItem(
+                        label = stringResource(R.string.path),
+                        value = if (state.entry.uri.startsWith("file://")) state.entry.uri.removePrefix("file://") else state.entry.uri
+                    )
                     FileDetailItem(label = stringResource(R.string.modified), value = formatDateTime(state.entry.modifiedMillis))
                     if (state.entry.isDirectory) {
                         FileDetailItem(label = stringResource(R.string.items), value = state.folderItemCount?.toString() ?: stringResource(R.string.computing))
@@ -138,6 +159,20 @@ private fun InspectorContent(
                                     }
                                 }
                             }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(onClick = onRename, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.rename))
+                        }
+                        OutlinedButton(onClick = onShare, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.share))
+                        }
+                        OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }

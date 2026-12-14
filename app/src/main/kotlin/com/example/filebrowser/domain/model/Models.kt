@@ -24,10 +24,8 @@ data class SortSpec(
 
 @Immutable
 data class SearchState(
-    val query: String = "",
     val regex: Boolean = false,
     val recursive: Boolean = false,
-    val extensionFilter: String? = null,
     val isActive: Boolean = false
 )
 
@@ -43,6 +41,12 @@ data class FolderSizeRow(
     val sizeBytes: Long
 )
 
+@Immutable
+data class FolderCounts(
+    val folders: Int,
+    val items: Int
+)
+
 data class PaneUiState(
     val stack: List<PaneNode>,
     val index: Int,
@@ -55,6 +59,8 @@ data class PaneUiState(
     val sort: SortSpec = SortSpec(),
     val filterQuery: String = "",
     val searchState: SearchState = SearchState(),
+    val searchResults: List<FileEntry>? = null,
+    val folderCounts: Map<String, FolderCounts> = emptyMap(),
     val scrollKey: String? = null
 )
 
@@ -90,7 +96,9 @@ data class AnalyzerUiState(
 data class TrashItem(
     val id: String,
     val originalUri: String,
+    val trashUri: String,
     val name: String,
     val sizeBytes: Long,
-    val timestamp: Long
+    val timestamp: Long,
+    val isDirectory: Boolean
 )

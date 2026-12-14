@@ -22,6 +22,7 @@ class LocalProvider : StorageProvider {
         if (!dir.isDirectory) throw IOException("Not a directory: $parentUri")
         (dir.listFiles()?.toList() ?: emptyList())
             .filter { it.exists() }
+            .filterNot { it.isDirectory && it.name == ".filebrowser_trash" }
             .map { it.toEntry() }
     }
 
